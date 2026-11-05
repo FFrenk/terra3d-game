@@ -6,8 +6,11 @@ const Sound = (() => {
   const KEY = 'terra_sound';
   const store = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) {} };
   const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
-  let enabled = load(KEY, 'on') !== 'off';
-  let musicOn = load('terra_music', 'on') !== 'off';
+  // В панели на Twitch звук по умолчанию выключен (требование Twitch): у зрителя уже играет звук трансляции.
+  // Включить музыку и звуки и выбрать громкость можно в ⚙️ Настройках.
+  const quiet = !!(window.TERRA_CONFIG && window.TERRA_CONFIG.TWITCH);
+  let enabled = load(KEY, quiet ? 'off' : 'on') !== 'off';
+  let musicOn = load('terra_music', quiet ? 'off' : 'on') !== 'off';
   let sfxVol = Math.min(1, Math.max(0, parseFloat(load('terra_sfx_vol', '0.8')) || 0));
   let musicVol = Math.min(1, Math.max(0, parseFloat(load('terra_music_vol', '0.5')) || 0));
   let ctx = null, master = null, musicBus = null, noiseBuf = null, unlocked = false, paused = false;

@@ -20,8 +20,7 @@ cp "$ROOT/web/icon-192.png" "$ROOT/web/privacy.html" "$ROOT/web/terms.html" "$T/
 cat > "$T/p/config.js" <<CFG
 // Сборка для Twitch (server/twitch/build.sh): вход через аккаунт Twitch, сервер игры:
 window.TERRA_CONFIG = { API_URL: '$API', APK_URL: '', TWITCH: true };
-// под трансляцией фоновая музыка по умолчанию выключена — не мешает звуку стрима (включается в ⚙️)
-try { if (localStorage.getItem('terra_music') === null) localStorage.setItem('terra_music', 'off'); } catch (e) {}
+// звук в панели по умолчанию выключен (требование Twitch) — см. web/js/sound.js; включается в ⚙️ Настройках
 CFG
 # библиотека Twitch подключается первой; других внешних скриптов у игры нет
 python3 - "$ROOT/web/index.html" "$T/p/index.html" "$HELPER" <<'PY'
