@@ -12,7 +12,7 @@ on:
         description: 'Что опубликовать (auto — по расписанию дня недели)'
         type: choice
         default: auto
-        options: [auto, release, week, alliances, hall, tip, fact, lore, poll]
+        options: [auto, news, release, week, alliances, hall, tip, fact, lore, poll]
       dry_run:
         description: 'Только показать пост, не публиковать'
         type: boolean

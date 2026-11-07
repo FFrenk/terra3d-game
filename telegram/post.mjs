@@ -8,11 +8,12 @@
 //
 // Переменные окружения:
 //   TELEGRAM_BOT_TOKEN — токен бота от @BotFather (секрет), TELEGRAM_CHANNEL — @имя_канала или числовой id
-//   TERRA_API — адрес игры (сайт и сервер), POST_KIND — auto | release | week | alliances | hall | tip | fact | lore | poll
+//   TERRA_API — адрес игры (сайт и сервер), POST_KIND — auto | release | news | week | alliances | hall | tip | fact | lore | poll
+//   (news — разовая новость NEWS из content.mjs)
 //   DRY_RUN=true — только показать пост, ничего не отправлять; POST_DATE — «сегодня» для проверки расписания
 import { readFileSync, appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { TIPS, FACTS, LORE, POLLS } from './content.mjs';
+import { TIPS, FACTS, LORE, POLLS, NEWS } from './content.mjs';
 // расписание космической погоды — то же, что в игре (web/js/data.js)
 const GAME = createRequire(import.meta.url)('../web/js/data.js');
 
@@ -74,6 +75,7 @@ async function releasePost(force) {
   const asset = (rel.assets || []).find(a => a.name === 'version.json');
   if (asset) { try { info = await getJson(asset.browser_download_url); } catch (e) {} }
   const version = info.version || String(rel.tag_name || '').replace(/^v/, '');
+  if (!force && NEWS && NEWS.version === version) return null;   // об этой версии уже вышла подробная новость
   const notes = String(info.notes || '').trim();
   return { text: `🚀 <b>Обновление Terra 3D ${esc(version)}</b>
 
@@ -137,6 +139,7 @@ async function build(kind) {
   }
   const live = { week: weekPost, hall: hallPost, alliances: alliancesPost };
   if (kind === 'release') return { kind, post: await releasePost(true) };
+  if (kind === 'news') return { kind, post: content(NEWS) };
   if (live[kind]) {
     let post = null;
     try { post = SITE ? await live[kind]() : null; } catch (e) { console.log('Нет данных с сервера игры:', e.message); }
