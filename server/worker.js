@@ -26,7 +26,7 @@ const MAX_BODY_BYTES = 192 * 1024;
 const MAX_SAVE_BYTES = 120000;    // 15 планет в трёх измерениях
 // Какие поля сохранения хранятся (остальное отбрасывается). Последние пять — старый формат v2.
 const SAVE_KEYS = ['v', 'planet', 'unlocked', 'unis', 'planets', 'gems', 'sapphires', 'perks', 'ppk', 'ppr', 'rebirths', 'boostUntil', 'ownedCosmetics', 'look',
-                   'stats', 'quests', 'tapSound', 'tut', 'login', 'legend', 'lastSave', 'res', 'counts', 'era', 'equippedHat', 'equippedBg'];
+                   'stats', 'quests', 'tapSound', 'tut', 'login', 'legend', 'scout', 'lastSave', 'res', 'counts', 'era', 'equippedHat', 'equippedBg'];
 const MAX_REBIRTHS = 100000;
 const SCORE_PER_MIN = 150;       // на сколько очков рейтинг может вырасти за минуту (престиж = 100 очков)
 const FIRST_SYNC_ALLOWANCE = 600; // стартовый запас для нового аккаунта (перенос старого прогресса)

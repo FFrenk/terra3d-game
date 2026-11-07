@@ -64,8 +64,9 @@ function defaultPlanet(pid) {
 // friends и alliance — сколько было друзей и был ли альянс (для достижений; знает сервер)
 // combo — лучшая серия тапов, donated — сколько 💎 вложено в альянс, stars — пойманные звёзды,
 // chatMsgs — сообщения в чат, streak — лучшая серия дней входа, weekly — полученные награды недели
+// scouts — завершённые полёты разведки, weather — застал событий космической погоды (wslot — номер последнего)
 const STAT_KEYS = ['taps', 'built', 'asteroids', 'golden', 'evolves', 'perks', 'travels', 'playSec', 'chests', 'friends', 'alliance', 'combo', 'donated',
-  'stars', 'chatMsgs', 'streak', 'weekly'];
+  'stars', 'chatMsgs', 'streak', 'weekly', 'scouts', 'weather', 'wslot'];
 function defaultStats() {
   const st = { maxEra: {} };
   STAT_KEYS.forEach(k => st[k] = 0);
@@ -83,17 +84,17 @@ function defaultState() {
   return {
     v: GAME_VERSION, planet: 'earth', unlocked: ['earth'], unis: ['sol'], planets, gems: 0, sapphires: 0,
     perks, ppk, ppr, rebirths: 0, boostUntil: 0, ownedCosmetics: [], look, stats: defaultStats(), quests: defaultQuests(),
-    tapSound: DEFAULT_TAP_SOUND, tut: 0, login: { day: '', streak: 0 }, legend: 0, lastSave: Date.now()
+    tapSound: DEFAULT_TAP_SOUND, tut: 0, login: { day: '', streak: 0 }, legend: 0, scout: [], lastSave: Date.now()
   };
 }
 let state = defaultState();
 // tab — открытая панель снизу (null — панель закрыта, на экране только планета)
 const ui = { tab: null, shopTab: 'hat', mapSel: null, mapUni: 'sol', lbBoard: 'all', lbPeriod: 'all', lbUni: null, buyMode: 1, socialTab: 'friends', allyPeriod: 'all',
-  chatTab: 'global', chatWith: null, storeTab: 'chests' };
+  chatTab: 'global', chatWith: null, storeTab: 'chests', lastPlayers: 'top' };
 try { const bm = localStorage.getItem('terra_buy_mode'); if (bm) ui.buyMode = bm === 'max' ? 'max' : (BUY_MODES.includes(+bm) ? +bm : 1); } catch (e) {}
 
 // Настройки на этом устройстве: вибрация, эффекты, запись чисел (звук и музыка — в Sound)
-const prefs = { vibrate: true, lowfx: false, sci: false };
+const prefs = { vibrate: true, lowfx: false, sci: false, gfx: true };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem('terra_prefs')) || {}); } catch (e) {}
 function savePrefs() { try { localStorage.setItem('terra_prefs', JSON.stringify(prefs)); } catch (e) {} }
 
@@ -149,6 +150,14 @@ function applySave(p) {
       d.tut = Number.isInteger(p.tut) ? p.tut : TUT_DONE;   // старые сохранения — обучение уже не нужно
       if (p.login && typeof p.login === 'object') d.login = { day: typeof p.login.day === 'string' ? p.login.day.slice(0, 10) : '', streak: Math.min(100000, int(p.login.streak)) };
       d.legend = p.legend ? 1 : 0;
+      // разведка (v9): до 3 кораблей в полёте, добыча решена при запуске
+      if (Array.isArray(p.scout)) d.scout = p.scout.slice(0, SCOUT_SLOTS + 1).filter(x => x && typeof x === 'object' && SCOUT_MISSIONS.some(m => m.id === x.m) && PLANETS[x.pid]).map(x => {
+        const res = {};
+        if (x.res && typeof x.res === 'object') PLANETS[x.pid].res.forEach(k => { if (x.res[k] !== undefined) res[k] = num(x.res[k]); });
+        const M = SCOUT_MISSIONS.find(m => m.id === x.m);
+        const at = num(x.at), end = Math.min(num(x.end), at + M.min * 60000);
+        return { m: x.m, pid: x.pid, at, end, res, gems: Math.min(M.gems[1] * 3, int(x.gems)), sapph: Math.min(1, int(x.sapph)), n: x.n ? 1 : 0 };
+      });
       d.ownedCosmetics = Array.isArray(p.ownedCosmetics) ? p.ownedCosmetics : [];
       d.lastSave = Number(p.lastSave) || Date.now();
       d.sapphires = int(p.sapphires);
@@ -220,8 +229,17 @@ const starBonus = (id) => STAR_BONUS.find(b => b.id === id);
 function frenzyMult() { return !noBuffs && buffLeft('frenzy') > 0 ? starBonus('frenzy').mult : 1; }
 function windMult() { return !noBuffs && buffLeft('wind') > 0 ? starBonus('wind').mult : 1; }
 function withoutBuffs(fn) { noBuffs++; try { return fn(); } finally { noBuffs--; } }
-function prodMult(pid) { return planetMult(pid) * speedMult() * boostMult() * uniMult() * windMult() * (1 + allyBonus) * (1 + planetPerkBonus(pid, 'prod')); }
-function clickGain(pid = cur()) { return Math.ceil(PL(pid).eras[ps(pid).era].click * planetMult(pid) * boostMult() * uniMult() * frenzyMult() * (1 + planetPerkBonus(pid, 'click'))); }
+function prodMult(pid) { return planetMult(pid) * speedMult() * boostMult() * uniMult() * windMult() * weatherMult('prod') * (1 + allyBonus) * (1 + planetPerkBonus(pid, 'prod')); }
+function clickGain(pid = cur()) { return Math.ceil(PL(pid).eras[ps(pid).era].click * planetMult(pid) * boostMult() * uniMult() * frenzyMult() * weatherMult('click') * (1 + planetPerkBonus(pid, 'click'))); }
+// ---------- Космическая погода: общее событие для всех игроков (расписание — в data.js) ----------
+let weatherCache = { at: 0, w: null };
+function weatherNow(t = Date.now()) {
+  const slot = weatherSlot(t), start = weatherSlotStart(slot), end = start + WEATHER_LEN_MIN * 60000;
+  return t < end ? { ev: weatherOf(slot), slot, start, end } : null;
+}
+function weatherNext(t = Date.now()) { const slot = weatherSlot(t) + 1; return { ev: weatherOf(slot), slot, start: weatherSlotStart(slot) }; }
+function weather() { const t = Date.now(); if (t - weatherCache.at > 1000 || t < weatherCache.at) weatherCache = { at: t, w: weatherNow(t) }; return weatherCache.w; }
+function weatherMult(key) { if (noBuffs) return 1; const w = weather(); return w && w.ev[key] ? w.ev[key] : 1; }
 // серия быстрых тапов (перк «Комбо-тапы»): до ×50, тап сильнее на 20% за уровень перка на полной серии
 const COMBO_MAX = 50, COMBO_GAP_MS = 650;
 const combo = { n: 0, at: 0 };
@@ -357,6 +375,16 @@ function fmt(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
   return Math.floor(n);
+}
+// короче для шапки: 3 значащие цифры (52.8M, 705K, 1.23B) — помещается даже в панели Twitch
+function fmtShort(n) {
+  if (prefs.sci && n >= 1e6) return n.toExponential(1).replace('e+', 'e');
+  if (n >= 1e21) return n.toExponential(1).replace('e+', 'e');
+  for (const [d, u] of [[1e18, 'Qi'], [1e15, 'Q'], [1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) if (n >= d) {
+    const v = n / d;
+    return (v >= 100 ? String(Math.floor(v)) : v >= 10 ? (Math.floor(v * 10) / 10).toFixed(1) : (Math.floor(v * 100) / 100).toFixed(2)) + u;
+  }
+  return String(Math.floor(n));
 }
 function fmtRate(x) { return x >= 1000 ? fmt(x) : (x >= 100 ? Math.round(x) : x.toFixed(1)); }
 function fmtTime(sec) {
@@ -509,7 +537,7 @@ async function syncNow(keepalive = false) {
     saveLocal();
     const r = await api('/api/sync', { method: 'POST', body: { save: state }, keepalive });
     if (r && myProfile) { myProfile.score = r.score; myProfile.rank = r.rank; myProfile.rebirths = r.rebirths; myProfile.era = r.era; }
-    setSync('ok'); renderRankPill();
+    setSync('ok');
     // топ открыт — сразу подтягиваем свежие места (без кнопки ⟳)
     if (!keepalive && ui.tab === 'top' && !document.hidden) setTimeout(() => fetchLeaderboard(), 150);
   } catch (e) {
@@ -749,7 +777,18 @@ function setLoginBusy(on, text, cancellable) {
 }
 function showLoginError(msg, hint) { $('loginError').innerText = msg || ''; $('loginError').classList.toggle('hint', !!hint); }
 
+// планета на экране входа — той же объёмной графикой
+function heroPlanet() {
+  const el = document.querySelector('.hero-planet');
+  if (!el || el.dataset.img || prefs.gfx === false) return;
+  const url = PlanetGfx.thumb('earth', 6, 264);
+  if (!url) return;
+  el.dataset.img = '1';
+  el.style.background = `center / cover no-repeat url(${url})`;
+  el.style.boxShadow = '0 0 44px rgba(56, 189, 248, 0.45)';
+}
 function showLogin(message) {
+  setTimeout(heroPlanet, 30);
   closeAllOverlays();
   $('loginOverlay').classList.add('open');
   setLoginBusy(false);
@@ -804,7 +843,6 @@ function startPlaying(offline) {
   lastTick = Date.now();
   ui.tab = null; document.body.classList.remove('panel-open');
   onPlanetChanged();
-  renderRankPill();
   updateUserChip();
   if (demo) setSync('demo');
   else if (offline) setSync('off');
@@ -901,7 +939,7 @@ async function logout({ ask = true, skipSync = false, keepCache = false, message
   particles = []; ripples = []; debris = []; star = null; buffs.frenzy = buffs.wind = 0; loginPromptDay = ''; popupQueue.length = 0;
   ui.tab = null; document.body.classList.remove('panel-open');
   social = null; allyList = null;
-  onPlanetChanged(); updateUserChip(); renderRankPill(); setSync('');
+  onPlanetChanged(); updateUserChip(); setSync('');
   showLogin(message);
 }
 function forceLogout(msg) { logout({ ask: false, skipSync: true, keepCache: true, message: msg }); }
@@ -1113,7 +1151,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- Диалоги ----------
 function closeAllOverlays() {
-  ['nickOverlay', 'profileOverlay', 'allyOverlay', 'settingsOverlay', 'confirmOverlay', 'loginOverlay', 'mapOverlay', 'questsOverlay', 'shopOverlay', 'codeOverlay', 'chestOverlay', 'loginRewardOverlay', 'weeklyOverlay'].forEach(id => $(id).classList.remove('open'));
+  ['nickOverlay', 'profileOverlay', 'allyOverlay', 'settingsOverlay', 'confirmOverlay', 'loginOverlay', 'mapOverlay', 'codeOverlay', 'chestOverlay', 'loginRewardOverlay', 'weeklyOverlay'].forEach(id => $(id).classList.remove('open'));
   if (!forcedUpdate) $('updateOverlay').classList.remove('open');
 }
 function askConfirm({ title, text, ok = 'Да', cancel = 'Отмена', danger = false }) {
@@ -1142,7 +1180,7 @@ async function resetGame() {
   endAsteroid(true);
   bossCooldown = BOSS_FIRST_MIN + Math.random() * (BOSS_FIRST_MAX - BOSS_FIRST_MIN);
   saveLocal();
-  onPlanetChanged(); renderRankPill();
+  onPlanetChanged();
   queueSync(500);
   fetchLeaderboard();
 }
@@ -1171,7 +1209,7 @@ async function fetchLeaderboard() {
     const d = await api(`/api/leaderboard?limit=50&board=${ui.lbBoard}&period=${ui.lbPeriod}`);
     if (key === ui.lbBoard + ':' + ui.lbPeriod) { lbData = d; lbError = false; lbAt = Date.now(); }
     // общий топ знает актуальное место — обновим и плашку 🏆 на главном экране
-    if (d && d.board === 'all' && d.period === 'all' && d.me && d.me.rank && myProfile) { myProfile.rank = d.me.rank; renderRankPill(); }
+    if (d && d.board === 'all' && d.period === 'all' && d.me && d.me.rank && myProfile) { myProfile.rank = d.me.rank; }
   } catch (e) { if (key === ui.lbBoard + ':' + ui.lbPeriod) lbError = true; }
   lbFetching = false; lbLoading = false; lbVer++;
   if (ui.tab === 'top') renderPanel();
@@ -1427,10 +1465,7 @@ function renderSocialHtml() {
   if (!canOnline()) return `<div class="empty"><div class="empty-ico">👥</div><div class="empty-title">Друзья и альянсы</div><div class="empty-text">Войдите через Google, чтобы добавлять друзей и вступать в альянсы.</div></div>`;
   const tab = ui.socialTab;
   const nf = social ? social.friends.length : 0;
-  let html = `<div class="seg" style="--i:0">
-      <button class="seg-btn ${tab === 'friends' ? 'active' : ''}" data-action="socialtab" data-id="friends" type="button">👥 Друзья${nf ? ' · ' + nf : ''}</button>
-      <button class="seg-btn ${tab === 'ally' ? 'active' : ''}" data-action="socialtab" data-id="ally" type="button">🛡️ Альянс</button>
-    </div>`;
+  let html = '';   // «Друзья» / «Альянс» — переключатель над панелью (renderPanelSeg)
   if (!social) {
     return html + (socialErr ? `<div class="empty"><div class="empty-ico">📡</div><div class="empty-title">Не удалось загрузить</div><div class="empty-text">Проверьте интернет — попробуем ещё раз сами.</div></div>` : '<div class="skeleton"></div>'.repeat(4));
   }
@@ -1850,6 +1885,7 @@ function updateChatBadge() {
   const u = chatUnread(), n = u.ally + u.dmTotal;
   const b = $('dotChat');
   if (b) { b.hidden = n === 0; b.textContent = n > 9 ? '9+' : n || ''; }
+  if (PLAYER_TABS.includes(ui.tab)) renderPanelSeg();
 }
 async function fetchChatSummary() {
   if (!canOnline() || clientOutdated) return;
@@ -1907,7 +1943,7 @@ function renderChatBody() {
   if (ui.chatTab === 'dm' && !ui.chatWith) {   // список друзей для личных сообщений
     const friends = social ? social.friends : null, S = chat.summary, u = chatUnread();
     if (!friends) { body.innerHTML = '<div class="skeleton"></div>'.repeat(3); if (!socialLoading) fetchSocial(); return; }
-    if (!friends.length) { body.innerHTML = `<div class="empty"><div class="empty-ico">✉️</div><div class="empty-title">Личные сообщения</div><div class="empty-text">Писать можно друзьям. Добавьте друга по коду во вкладке «Друзья».</div><button class="btn-small" data-action="gofriends" type="button" style="margin-top:10px">👥 К друзьям</button></div>`; return; }
+    if (!friends.length) { body.innerHTML = `<div class="empty"><div class="empty-ico">✉️</div><div class="empty-title">Личные сообщения</div><div class="empty-text">Писать можно друзьям. Добавьте друга по коду в разделе «Друзья».</div><button class="btn-small" data-action="gofriends" type="button" style="margin-top:10px">👥 К друзьям</button></div>`; return; }
     const last = {};
     ((S && S.dms) || []).forEach(d => { last[d.nickname.toLowerCase()] = d; });
     const sorted = friends.slice().sort((a, b) => ((last[b.nickname.toLowerCase()] || {}).at || 0) - ((last[a.nickname.toLowerCase()] || {}).at || 0));
@@ -1935,7 +1971,7 @@ function renderChatList() {
   const L = chat.lists[chatKey()];
   if (L) L.rendered = true;
   if (ui.chatTab === 'ally' && social && !social.alliance) {
-    el.innerHTML = `<div class="empty"><div class="empty-ico">🛡️</div><div class="empty-title">Вы не в альянсе</div><div class="empty-text">Вступите в альянс во вкладке «Друзья» — здесь появится чат альянса.</div><button class="btn-small" data-action="goally" type="button" style="margin-top:10px">🛡️ Найти альянс</button></div>`;
+    el.innerHTML = `<div class="empty"><div class="empty-ico">🛡️</div><div class="empty-title">Вы не в альянсе</div><div class="empty-text">Вступите в альянс в разделе «Альянс» — здесь появится чат альянса.</div><button class="btn-small" data-action="goally" type="button" style="margin-top:10px">🛡️ Найти альянс</button></div>`;
     if ($('chatInput')) $('chatInput').disabled = true;
     return;
   }
@@ -2009,10 +2045,11 @@ const TUT = [
   { target: '.pp-mini', title: 'Цели престижа 🌀', text: 'Здесь видно, сколько осталось до престижа: он сбрасывает планету, но навсегда удваивает её доход.', btn: 'Дальше' },
   { target: '#eraCard', title: 'Эволюция ⏫', text: 'Копите ресурсы и жмите «Эволюция» — планета перейдёт в новую эпоху и откроет новые постройки.', btn: 'Дальше' },
   { target: '.tab-btn[data-tab="dev"]', title: 'Развитие', text: 'Престиж планеты и улучшения за 💎 кристаллы — в одной вкладке.', btn: 'Дальше' },
-  { target: '#astPill', close: true, title: 'Астероиды и звёзды ☄️🌠', text: 'Иногда к планете летит астероид — жмите по нему, за сбитые дают 💎 кристаллы. А если пролетит падающая звезда — поймайте её: будет бонус!', btn: 'Дальше' },
-  { target: '#questBtn', title: 'Квесты и магазин', text: 'Задания дают 🔷 сапфиры. В магазине за них — сундуки и новые звуки тапа.', btn: 'Дальше' },
-  { target: '#mapBtn', title: 'Карта 🪐', text: 'Новые планеты, а дальше — чёрная дыра в измерение CS2 и вселенную Майнкрафт!', btn: 'Дальше' },
-  { target: '.tab-btn[data-tab="chat"]', title: 'Чат, друзья и топ', text: 'Общайтесь с игроками, вступайте в альянс и поднимайтесь в рейтинге. Удачи!', btn: `Готово (+${TUT_REWARD} 🔷)` }
+  { target: 'planet', close: true, title: 'Астероиды и звёзды ☄️🌠', text: 'Иногда к планете летит астероид — жмите по нему, за сбитые дают 💎 кристаллы. А если пролетит падающая звезда — поймайте её: будет бонус!', btn: 'Дальше' },
+  { target: '.tab-btn[data-tab="quests"]', title: 'Задания и разведка 🎯', text: 'Задания дня, достижения и полёты разведки приносят 🔷 сапфиры и 💎 кристаллы.', btn: 'Дальше' },
+  { target: '#walletBtn', title: 'Магазин 🛒', text: 'Нажмите на кошелёк вверху: сундуки, шапки, фоны и звуки тапа.', btn: 'Дальше' },
+  { target: '#navMap', title: 'Космос 🪐', text: 'Карта: новые планеты, а дальше — чёрная дыра в измерение CS2 и вселенную Майнкрафт!', btn: 'Дальше' },
+  { target: '.tab-btn[data-tab="players"]', title: 'Игроки 👥', text: 'Чат, топ, друзья и альянсы — в одной вкладке. Удачи, командир!', btn: `Готово (+${TUT_REWARD} 🔷)` }
 ];
 let tutCount = 0, tutLoop = 0;
 const tutOn = () => playing && state.tut !== TUT_DONE && state.tut < TUT.length;
@@ -2184,8 +2221,10 @@ const HELP = [
   ['💎', 'Кристаллы и улучшения', 'Кристаллы — за престиж, астероиды, звёзды и сундуки. Тратятся во вкладке «Развитие»: Древо Вечности работает на всех планетах, перки планеты — только на ней.'],
   ['☄️', 'Астероиды', 'Раз в несколько минут к планете летит астероид — тапайте по нему, пока не разобьёте. Золотой даёт втрое больше.'],
   ['🌠', 'Падающие звёзды', 'Поймайте звезду — выпадет бонус: тапы ×7, доход ×3, клад за 15 минут, кристаллы или сапфир.'],
-  ['📜', 'Квесты и сапфиры', 'Три задания каждый день, достижения и награда за вход (7 дней подряд — бесплатный сундук). Сапфиры 🔷 тратятся в магазине на сундуки и звуки тапа.'],
-  ['🪐', 'Планеты и измерения', 'На карте — экспедиции на новые планеты. Пройдите Солнечную систему, и откроется чёрная дыра в измерение CS2, а из него — портал во вселенную Майнкрафт. Первая планета нового измерения начинается с нуля, а прошлые планеты и все престижи остаются — переключайтесь вкладками вверху карты. Каждое измерение +25% к доходу всех планет.'],
+  ['🎯', 'Задания и сапфиры', 'Вкладка «Задания»: награда за вход (7 дней подряд — бесплатный сундук), три задания каждый день и достижения. Сапфиры 🔷 тратятся в магазине — нажмите на кошелёк вверху: сундуки, шапки, фоны и звуки тапа.'],
+  ['🛰️', 'Разведка', 'Во вкладке «Задания» отправьте корабль-разведчик на 15 минут, час, 4 или 8 часов. Он вернётся с ресурсами планеты, с которой улетел, кристаллами, а из дальних полётов — иногда с сапфиром. Летают одновременно два корабля, после 25 престижей — три.'],
+  ['🌦️', 'Космическая погода', 'Каждые 2 часа, в чётные часы по Москве, на 20 минут у всех игроков начинается событие: солнечная вспышка (доход ×2), парад планет (тапы ×3), метеоритный дождь или звездопад. Когда оно идёт — значок под шапкой.'],
+  ['🪐', 'Планеты и измерения', 'Кнопка «Космос» внизу открывает карту: экспедиции на новые планеты. Пройдите Солнечную систему, и откроется чёрная дыра в измерение CS2, а из него — портал во вселенную Майнкрафт. Первая планета нового измерения начинается с нуля, а прошлые планеты и все престижи остаются — переключайтесь вкладками вверху карты. Каждое измерение +25% к доходу всех планет.'],
   ['🏆', 'Топы и награды недели', 'Общий топ, престижи каждого измерения, топы планет и альянсов — за неделю и за всё время. В понедельник лучшие игроки и альянсы прошлой недели получают сапфиры.'],
   ['🛡️', 'Друзья и альянсы', 'Друзья — по коду. В альянсе тапы и вложенные 💎 дают мощь: она поднимает альянс в топе и даёт уровни (+2% дохода всем). Основать альянс может прошедший всю Солнечную систему.'],
   ['💬', 'Чат', 'Общий чат, чат альянса и личные сообщения друзьям. Мат скрывается, ссылки запрещены.'],
@@ -2223,6 +2262,7 @@ function renderSettings() {
     <div class="set-title">Игра</div>
     <div class="set-group">
       <div class="set-row"><span class="s-ico">📳</span><span class="s-lbl">Вибрация</span>${sw('setVibe', prefs.vibrate)}</div>
+      <div class="set-row"><span class="s-ico">🪐</span><span class="s-lbl">Объёмные планеты<small>${PlanetGfx.available() ? 'Свет, облака и огни городов' : 'Видеокарта не поддерживает — классический вид'}</small></span>${sw('setGfx', prefs.gfx !== false && PlanetGfx.available())}</div>
       <div class="set-row"><span class="s-ico">🔋</span><span class="s-lbl">Экономия батареи<small>Меньше эффектов и частиц</small></span>${sw('setLowfx', prefs.lowfx)}</div>
       <div class="set-row"><span class="s-ico">🔢</span><span class="s-lbl">Числа<small>${prefs.sci ? 'Научная запись: 1.25e9' : 'Сокращения: 1.25B'}</small></span>
         <div class="seg3"><button type="button" id="setNumShort" class="${prefs.sci ? '' : 'on'}">1.25B</button><button type="button" id="setNumSci" class="${prefs.sci ? 'on' : ''}">1.25e9</button></div></div>
@@ -2253,6 +2293,7 @@ function renderSettings() {
   $('setSfxVol').onchange = () => Sound.coin();
   $('setVibe').onclick = () => { prefs.vibrate = !prefs.vibrate; savePrefs(); vibrate(25); renderSettings(); };
   $('setLowfx').onclick = () => { prefs.lowfx = !prefs.lowfx; savePrefs(); resizeCanvas(); renderSettings(); };
+  $('setGfx').onclick = () => { if (!PlanetGfx.available()) { Sound.error(); return; } prefs.gfx = prefs.gfx === false; savePrefs(); renderSettings(); };
   $('setNumShort').onclick = () => { prefs.sci = false; savePrefs(); renderSettings(); refreshUIFull(); };
   $('setNumSci').onclick = () => { prefs.sci = true; savePrefs(); renderSettings(); refreshUIFull(); };
   if ($('setProfile')) $('setProfile').onclick = () => { close(); openProfile(); };
@@ -2364,8 +2405,8 @@ function resizeCanvas() {
   stage.style.setProperty('--sheet-h', sheetH + 'px');
   const top = hudH + 2, bottom = (ui.tab ? ch - dockH - sheetH : ch - dockH) - 6;
   const areaH = Math.max(80, bottom - top);
-  const sideW = cw < 560 ? 66 : 84;   // круглые кнопки по бокам
-  layout.tr = Math.max(26, Math.min((cw - 2 * sideW) / 2 / 1.08, areaH / 2.5, 240));
+  // боковых кнопок больше нет: ширину ограничивают только кольца и орбиты (≈1.45 радиуса)
+  layout.tr = Math.max(26, Math.min((cw / 2 - 6) / 1.45, areaH / 2.45, 240));
   layout.tx = cw / 2;
   layout.ty = top + areaH / 2 + layout.tr * 0.1;   // чуть ниже середины: сверху место для шапки
   if (!layout.init) { layout.init = true; planetRadius = layout.tr; cx = layout.tx; cy = layout.ty; }
@@ -3008,6 +3049,71 @@ function drawSurfaceBuildings(R, pid) {
   ctx.globalAlpha = 1;
 }
 
+// Живые детали поверх объёмной планеты (то, что движется само): сияния и молнии Юпитера, поезд Меркурия,
+// искры Незера, флажки и точки закладки на картах CS2, тень зонтика Венеры.
+function drawPlanetFx(pid, era, R, now, LK) {
+  if (pid === 'jupiter') {
+    if (era >= 3) {   // полярные сияния
+      const t = 0.3 + 0.2 * Math.sin(now / 400);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(167,139,250,${t})`; ctx.beginPath(); ctx.ellipse(cx, cy - R * 0.96, R * 0.46, R * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(52,211,153,${t * 0.8})`; ctx.beginPath(); ctx.ellipse(cx, cy + R * 0.96, R * 0.38, R * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    if (era >= 4 && Math.random() < 0.04) {   // молнии в облаках
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.5;
+      const x = cx + (Math.random() - 0.3) * R * 0.9, y = cy + (Math.random() - 0.5) * R;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 6, y + 8); ctx.lineTo(x + 1, y + 10); ctx.lineTo(x + 8, y + 20); ctx.stroke();
+    }
+  } else if (pid === 'venus') {
+    if (era >= 4 && era < 9) { ctx.fillStyle = 'rgba(15,23,42,0.16)'; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }   // тень солнечного зонтика
+  } else if (pid === 'mercury') {
+    if (era >= 2) {   // город-поезд по экваториальным рельсам
+      const a = (now / 7000) % (Math.PI * 2), x = cx + Math.cos(a) * R * 0.97, y = cy + R * 0.05 + Math.sin(a) * R * 0.08;
+      if (Math.sin(a) > 0) { ctx.fillStyle = '#fde047'; ctx.shadowColor = '#fde047'; ctx.shadowBlur = 8; ctx.fillRect(x - 5, y - 2, 10, 4); ctx.shadowBlur = 0; }
+    }
+    if (era >= 7) for (let k = 0; k < 6; k++) {   // искры антиматерии
+      const a = now / 900 + k * 1.05, rr = R * (0.3 + 0.5 * ((k * 7) % 10) / 10);
+      ctx.fillStyle = `rgba(216,180,254,${0.5 + 0.5 * Math.sin(now / 180 + k)})`; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.6, 1.8, 0, Math.PI * 2); ctx.fill();
+    }
+    const hot = ctx.createRadialGradient(cx - R * 0.6, cy - R * 0.5, 0, cx - R * 0.6, cy - R * 0.5, R * 1.1);   // раскалённая дневная сторона
+    hot.addColorStop(0, 'rgba(251,191,36,0.2)'); hot.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.fillStyle = hot; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+  } else if (LK && LK.kind === 'voxel') {
+    if (LK.glow) for (let k = 0; k < 10; k++) {   // искры Незера и Края
+      const a = now / 1500 + k * 0.63, rr = R * (0.2 + ((k * 37) % 10) / 12);
+      ctx.fillStyle = `${LK.glow}${Math.floor(140 + 100 * Math.sin(now / 200 + k)).toString(16).padStart(2, '0')}`;
+      ctx.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a * 1.3) * rr * 0.7, 2.5, 2.5);
+    }
+    if (LK.snow && era >= 7) {   // северное сияние
+      const t = 0.28 + 0.18 * Math.sin(now / 500);
+      ctx.fillStyle = `rgba(74,222,128,${t})`; ctx.beginPath(); ctx.ellipse(cx, cy - R * 0.9, R * 0.6, R * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(167,139,250,${t * 0.8})`; ctx.beginPath(); ctx.ellipse(cx, cy - R * 0.78, R * 0.5, R * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (LK && LK.kind === 'map') {
+    if (era >= 4) {   // флаг контроля
+      const p = projectBlob({ lon: 2.0, lat: -0.05, r: 0.2 }, R);
+      if (p && p.cos > 0.3) { const h = R * 0.22 * p.cos; ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(p.px, p.py); ctx.lineTo(p.px, p.py - h); ctx.stroke();
+        ctx.fillStyle = LK.accent; ctx.beginPath(); ctx.moveTo(p.px, p.py - h); ctx.lineTo(p.px + h * 0.5, p.py - h * 0.82 + Math.sin(now / 200) * 2); ctx.lineTo(p.px, p.py - h * 0.64); ctx.closePath(); ctx.fill(); }
+    }
+    // точки закладки A и B, с 3-го этапа — респауны CT и T
+    const marks = [{ b: 1, t: 'A', c: '#ef4444' }, { b: 4, t: 'B', c: '#ef4444' }];
+    if (era >= 2) marks.push({ b: 6, t: 'CT', c: '#3b82f6' }, { b: 2, t: 'T', c: '#f59e0b' });
+    marks.forEach(m => {
+      const p = projectBlob({ ...MAP_BLOBS[m.b], lat: MAP_BLOBS[m.b].lat - 0.12 }, R); if (!p || p.cos < 0.25) return;
+      const r = Math.max(5, R * 0.075 * p.cos), pulse = m.t.length === 1 ? 1 + 0.08 * Math.sin(now / 300 + m.b) : 1;
+      const night = Math.max(0, Math.min(1, ((p.px - cx) * 0.6 + (p.py - cy) * 0.5) / R + 0.25));
+      ctx.globalAlpha = Math.min(1, (p.cos - 0.25) * 3) * (1 - night * 0.45);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(p.px + 1.5, p.py + 2, r * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = m.c; ctx.beginPath(); ctx.arc(p.px, p.py, r * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = Math.max(1, r * 0.14); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `900 ${Math.round(r * (m.t.length > 1 ? 0.95 : 1.25))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m.t, p.px, p.py + r * 0.06);
+      ctx.globalAlpha = 1;
+    });
+  }
+}
+
 // Кадр: ошибка рисования (например, у новой планеты) не должна ломать игру — сбрасываем холст и рисуем дальше.
 let renderErrAt = -1e9;
 function renderFrame(now) {
@@ -3058,12 +3164,13 @@ function drawScene(now) {
   const R = planetRadius * pulseScale;
   const halo = PL(pid).eras[era].halo;
 
-  // атмосфера
+  // атмосфера: мягкое свечение вокруг шара, ярче со стороны света
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const ag = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.34);
-  ag.addColorStop(0, halo + '70'); ag.addColorStop(0.5, halo + '24'); ag.addColorStop(1, 'transparent');
-  ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(cx, cy, R * 1.34, 0, Math.PI * 2); ctx.fill();
+  const ax = cx - R * 0.05, ay = cy - R * 0.04;
+  const ag = ctx.createRadialGradient(ax, ay, R * 0.94, ax, ay, R * 1.32);
+  ag.addColorStop(0, halo + '78'); ag.addColorStop(0.35, halo + '2e'); ag.addColorStop(1, 'transparent');
+  ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(ax, ay, R * 1.32, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 
   // Всё, что вращается вокруг планеты, рисуется в два прохода: задняя половина орбиты — до шара (планета её закрывает),
@@ -3137,35 +3244,40 @@ function drawScene(now) {
   drawAutoSat(false);
   drawMoons(R, false, now);
 
-  // шар планеты
+  // шар планеты: объёмный (WebGL, planets.js) или, если видеокарта недоступна, — по-старому
+  const LK = PL(pid).look;
+  const gfx = prefs.gfx !== false && PlanetGfx.draw(ctx, pid, era, cx, cy, R, { dpr: dprNow, low: prefs.lowfx, rot: rotAngle, cloudRot: cloudAngle, now });
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  const LK = PL(pid).look;
-  if (pid === 'earth') drawEarth(R, era, now);
-  else if (pid === 'mars') drawMars(R, era, now);
-  else if (pid === 'venus') drawVenus(R, era, now);
-  else if (pid === 'mercury') drawMercury(R, era, now);
-  else if (pid === 'jupiter') drawJupiter(R, era, now);
-  else if (LK && LK.kind === 'voxel') drawVoxelPlanet(R, era, now, LK, pid);
-  else if (LK) drawMapPlanet(R, era, now, LK);
-
-  const shade = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.1, cx + R * 0.2, cy + R * 0.2, R * 1.1);
-  shade.addColorStop(0, 'rgba(255,255,255,0.18)'); shade.addColorStop(1, `rgba(0,0,0,${pid === 'jupiter' && era >= 9 ? 0.45 : 0.86})`);
-  ctx.fillStyle = shade; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-  if (!(pid === 'earth' && era === 0)) {
-    const sx = cx - R * 0.42, sy = cy - R * 0.46;
-    const sp = ctx.createRadialGradient(sx, sy, 0, sx, sy, R * 0.42);
-    sp.addColorStop(0, 'rgba(255,255,255,0.32)'); sp.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sp; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+  if (gfx) drawPlanetFx(pid, era, R, now, LK);
+  else {
+    if (pid === 'earth') drawEarth(R, era, now);
+    else if (pid === 'mars') drawMars(R, era, now);
+    else if (pid === 'venus') drawVenus(R, era, now);
+    else if (pid === 'mercury') drawMercury(R, era, now);
+    else if (pid === 'jupiter') drawJupiter(R, era, now);
+    else if (LK && LK.kind === 'voxel') drawVoxelPlanet(R, era, now, LK, pid);
+    else if (LK) drawMapPlanet(R, era, now, LK);
+    const shade = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.1, cx + R * 0.2, cy + R * 0.2, R * 1.1);
+    shade.addColorStop(0, 'rgba(255,255,255,0.18)'); shade.addColorStop(1, `rgba(0,0,0,${pid === 'jupiter' && era >= 9 ? 0.45 : 0.86})`);
+    ctx.fillStyle = shade; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    if (!(pid === 'earth' && era === 0)) {
+      const sx = cx - R * 0.42, sy = cy - R * 0.46;
+      const sp = ctx.createRadialGradient(sx, sy, 0, sx, sy, R * 0.42);
+      sp.addColorStop(0, 'rgba(255,255,255,0.32)'); sp.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sp; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    }
   }
   drawSurfaceBuildings(R, pid);
-  if (L && L.lights) drawLights(R, CONTINENT_BLOBS, L.lights);
+  if (!gfx && L && L.lights) drawLights(R, CONTINENT_BLOBS, L.lights);
   if (planetFlash > 0.01) { ctx.fillStyle = `rgba(248,113,113,${planetFlash * 0.5})`; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); planetFlash *= Math.pow(0.9, f); }
   if (evolveFx > 0.01) { ctx.fillStyle = `rgba(255,255,255,${evolveFx * 0.7})`; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }
   ctx.restore();
 
-  ctx.strokeStyle = halo + '99'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  if (!gfx) {
+    ctx.strokeStyle = halo + '99'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  }
 
   // Юпитер-звезда: корона
   if (pid === 'jupiter' && era >= 9) {
@@ -3336,8 +3448,8 @@ function spawnAsteroid(forceGolden) {
   const golden = forceGolden || Math.random() < GOLDEN_CHANCE + perk('ast_magnet') * 0.03;
   const hp = clickGain() * (golden ? 18 : 14);
   const fromLeft = Math.random() > 0.5;
-  // вылетает правее/левее боковых кнопок (под кнопкой «Квесты» по астероиду было не попасть)
-  const side = Math.min(112, cw * 0.29);
+  // вылетает сбоку, не у самого края экрана
+  const side = Math.min(90, cw * 0.22);
   const sx = fromLeft ? side : cw - side, sy = Math.max(112, ($('hud').offsetHeight || 96) + 66);   // и ниже баннера «Астероид!»
   activeAsteroid = {
     sx, sy, x: sx, y: sy, px: sx, py: sy,
@@ -3476,7 +3588,7 @@ function destroyAsteroid() {
   ripples.push({ x: a.x, y: a.y, r: 6, life: 1, color: '#ffffff', speed: 5, width: 5, decay: 0.04 });
   ripples.push({ x: a.x, y: a.y, r: 2, life: 1, color: '#fb923c', speed: 3.2, width: 3, decay: 0.035 });
   shake = 6;
-  const gems = a.gems;
+  const gems = Math.round(a.gems * weatherMult('gems'));
   stat('asteroids'); if (a.golden) stat('golden');
   const res = PL(pid).clickRes;
   const bonus = Math.max(clickGain() * 40, Math.ceil(rates(pid)[res] * 45));
@@ -3494,7 +3606,7 @@ function destroyAsteroid() {
 // летящие к шапке значки награды
 function flyIcons(x, y, icon, n) {
   const vp = $('viewport').getBoundingClientRect();
-  flyAbs(vp.left + x, vp.top + y, icon, n, document.querySelector('.res-gems'));
+  flyAbs(vp.left + x, vp.top + y, icon, n, $('walletBtn'));
 }
 // значки летят из точки (px, py) экрана к элементу target
 function flyAbs(px, py, icon, n, target) {
@@ -3810,7 +3922,7 @@ function handleCosmetic(id) {
     }
     state.tapSound = id;
     Sound.tap(false, item.snd, 1); setTimeout(() => Sound.tap(false, item.snd, 2), 160); setTimeout(() => Sound.tap(true, item.snd, 3), 320);
-    renderShop(); renderAll(); saveLocal(); queueSync();
+    renderAll(); saveLocal(); queueSync();
     return;
   }
   if (!state.ownedCosmetics.includes(id)) {
@@ -3903,15 +4015,14 @@ function questState() {
   return { daily, ach, bonusReady: allDone && !Q.bonus, bonusClaimed: Q.bonus, dailyClaimed: daily.filter(d => d.claimed).length };
 }
 function claimableCount(Q = questState()) {
-  return Q.daily.filter(d => d.done && !d.claimed).length + (Q.bonusReady ? 1 : 0) + Q.ach.filter(x => x.done && !x.claimed).length + (loginReady() ? 1 : 0);
+  return Q.daily.filter(d => d.done && !d.claimed).length + (Q.bonusReady ? 1 : 0) + Q.ach.filter(x => x.done && !x.claimed).length + (loginReady() ? 1 : 0) + scoutReady();
 }
 function updateQuestBadge() {
   const n = claimableCount();
   if (updateQuestBadge.n === n) return;
   updateQuestBadge.n = n;
   const b = $('questBadge');
-  b.hidden = n === 0; b.textContent = n;
-  $('questBtn').classList.toggle('glow', n > 0);
+  b.hidden = n === 0; b.textContent = n > 9 ? '9+' : n;
 }
 function claimQuest(kind, id, btn) {
   const Q = questState();
@@ -3930,12 +4041,13 @@ function claimQuest(kind, id, btn) {
   }
   state.sapphires += reward;
   Sound.coin(); vibrate(20);
-  if (btn) { const r = btn.getBoundingClientRect(); flyAbs(r.left + r.width / 2, r.top + r.height / 2, '🔷', Math.min(6, reward + 2), $('qWallet')); }
-  setTimeout(() => { const w = $('qWallet'); w.classList.remove('pop'); void w.offsetWidth; w.classList.add('pop'); }, 650);
-  renderQuests(); renderHeaderAndEra(); updateQuestBadge();
+  if (btn) { const r = btn.getBoundingClientRect(); flyAbs(r.left + r.width / 2, r.top + r.height / 2, '🔷', Math.min(6, reward + 2), $('walletBtn')); }
+  walletPop();
+  renderHeaderAndEra(); updateQuestBadge(); if (ui.tab === 'quests') renderPanel();
   saveLocal(); queueSync(1500);
 }
-function openQuests() { if (!playing) return; renderQuests(); $('questsOverlay').classList.add('open'); $('questsBody').scrollTop = 0; Sound.ui(); }
+function openQuests() { if (!playing) return; closeAllOverlays(); openPanel('quests'); }
+function walletPop() { setTimeout(() => { const w = $('walletBtn'); w.classList.remove('pop'); void w.offsetWidth; w.classList.add('pop'); }, 650); }
 function questRow(kind, id, icon, title, sub, p, goal, reward, done, claimed, i) {
   const pct = Math.round(Math.min(1, p / goal) * 100);
   const btn = claimed ? `<div class="q-claimed">✓</div>`
@@ -3947,18 +4059,19 @@ function questRow(kind, id, icon, title, sub, p, goal, reward, done, claimed, i)
       <div class="q-bar"><i style="width:${pct}%"></i></div><div class="q-prog">${fmt(Math.min(p, goal))} / ${fmt(goal)}</div></div>
     ${btn}</div>`;
 }
-function renderQuests() {
+function questsHtml() {
   const Q = questState();
-  $('qSapph').textContent = fmt(state.sapphires);
   const now = new Date(), mid = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   let i = 0, html = '';
   if (!demo) {   // награда за вход — первой строкой
     const L = loginInfo(), parts = loginRewardParts(LOGIN_REWARDS[L.idx]).map(x => x.t).join(' · ');
     html += `<div class="q-row q-login ${L.claimed ? 'claimed' : 'ready'}" style="--i:${i++}"><div class="q-ico">📅</div>
       <div class="q-info"><div class="q-title">Награда за вход · день ${L.idx + 1} из 7</div><div class="q-desc">${L.claimed ? `Забрано · серия ${L.streak} ${plural(L.streak, 'день', 'дня', 'дней')} подряд` : esc(parts)}</div></div>
-      <button class="q-claim" data-qkind="login" data-qid="login" type="button">${L.claimed ? 'Календарь' : 'Забрать'}</button></div>`;
+      <button class="q-claim ${L.claimed ? 'soft' : ''}" data-qkind="login" data-qid="login" type="button">${L.claimed ? 'Календарь' : 'Забрать'}</button></div>`;
   }
-  html += `<div class="q-section"><span>📅 Задания дня</span><span class="q-timer">новые через ${fmtTime((mid - now) / 1000)}</span></div>`;
+  html += scoutHtml(i); i += 6;
+  html += weatherCardHtml(i++);
+  html += `<div class="q-section"><span>📅 Задания дня</span><span class="q-timer">новые через <b data-until="${mid.getTime()}" data-fmt="long">${fmtTime((mid - now) / 1000)}</b></span></div>`;
   html += Q.daily.map(d => questRow('daily', d.q.id, d.q.icon, d.q.text.replace('{n}', fmt(d.q.n)), '', d.p, d.q.n, d.q.reward, d.done, d.claimed, i++)).join('');
   html += questRow('bonus', 'bonus', '🎁', 'Выполните все задания дня', 'Бонус за полный день', Q.dailyClaimed, Q.daily.length || DAILY_COUNT, DAILY_BONUS, Q.bonusReady || Q.bonusClaimed, Q.bonusClaimed, i++);
   const ach = Q.ach.slice().sort((x, y) => {
@@ -3966,32 +4079,115 @@ function renderQuests() {
     return rank(x) - rank(y) || (y.v / y.a.goal) - (x.v / x.a.goal);
   });
   html += `<div class="q-section"><span>🏅 Достижения</span><span class="q-timer">${Q.ach.filter(x => x.claimed).length} / ${ACHIEVEMENTS.length}</span></div>`;
-  html += ach.map(x => questRow('ach', x.a.id, x.a.icon, x.a.name, x.a.desc, x.v, x.a.goal, x.a.reward, x.done, x.claimed, i++)).join('');
-  $('questsBody').innerHTML = html;
+  html += ach.map(x => questRow('ach', x.a.id, x.a.icon, x.a.name, x.a.desc, x.v, x.a.goal, x.a.reward, x.done, x.claimed, Math.min(i++, 16))).join('');
+  return html;
+}
+// подпись вкладки «Задания»: перерисовываем, только когда меняется что-то видимое (прогресс — ступеньками по 5%)
+function questsSig() {
+  const Q = questState(), t = Date.now();
+  return 'q' + Math.floor(state.sapphires) + (loginReady() ? 1 : 0) + Q.daily.map(d => (d.claimed ? 'c' : d.done ? 'd' : Math.floor(d.p / d.q.n * 20))).join('') + (Q.bonusReady ? 1 : 0) + (Q.bonusClaimed ? 1 : 0)
+    + Q.ach.map(x => x.claimed ? 'c' : x.done ? 'd' : '').join('') + ':' + state.scout.map(x => x.m + (t >= x.end ? 'd' : '')).join() + scoutSlots() + cur()
+    + ':' + (weather() ? weather().slot : 'n' + weatherNext().slot);
+}
+// таймеры на месте, без перерисовки панели: <b data-until="мс" data-fmt="cd|long">, полоски data-from/data-until
+function patchTimers() {
+  const c = $('panelContent'), t = Date.now();
+  c.querySelectorAll('[data-until]').forEach(el => {
+    const left = Math.max(0, (+el.dataset.until - t) / 1000);
+    if (el.dataset.from) { const a = +el.dataset.from, b = +el.dataset.until; el.style.width = Math.min(100, (t - a) / (b - a) * 100).toFixed(1) + '%'; return; }
+    const txt = el.dataset.fmt === 'long' ? fmtTime(left) : fmtCountdownLong(left);
+    if (el.textContent !== txt) el.textContent = txt;
+  });
+}
+function fmtCountdownLong(sec) { sec = Math.max(0, Math.ceil(sec)); const h = Math.floor(sec / 3600); return h ? `${h}:${String(Math.floor(sec % 3600 / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : fmtCountdown(sec); }
+
+// ============================================================
+//  РАЗВЕДКА: корабли улетают с текущей планеты и возвращаются с добычей
+// ============================================================
+function scoutSlots() { return SCOUT_SLOTS + (totalPrestige() >= SCOUT_SLOT3_PRESTIGE ? 1 : 0); }
+function scoutReady() { const t = Date.now(); return state.scout.filter(x => t >= x.end).length; }
+function scoutLaunch(mid) {
+  const M = SCOUT_MISSIONS.find(m => m.id === mid);
+  if (!M || !playing || state.scout.length >= scoutSlots()) { Sound.error(); return; }
+  const pid = cur(), sec = M.min * 60, res = {};
+  withoutBuffs(() => {
+    const r = rates(pid);
+    PL(pid).res.forEach(k => {
+      let v = (r[k] || 0) * sec * M.share;
+      if (k === PL(pid).clickRes) v = Math.max(v, clickGain(pid) * sec * M.share * 0.5);
+      if (v >= 1) res[k] = Math.floor(v);
+    });
+  });
+  const t = Date.now();
+  state.scout.push({ m: M.id, pid, at: t, end: t + sec * 1000, res, gems: Math.round(randInt(M.gems[0], M.gems[1]) * gemMult()), sapph: Math.random() < M.sapph ? 1 : 0, n: 0 });
+  Sound.unlock(); vibrate(30);
+  showToast(`${M.icon} «${M.name}» — вылет! Вернётся через ${fmtTime(sec)}`, 2600);
+  saveLocal(); queueSync(800);
+  renderPanel(); animatePanel(); updateQuestBadge();
+}
+function scoutClaim(i, btn) {
+  const x = state.scout[i];
+  if (!x || Date.now() < x.end) { Sound.error(); return; }
+  state.scout.splice(i, 1);
+  const P = PL(x.pid), open = isUnlocked(x.pid);
+  if (open) for (const k in x.res) ps(x.pid).res[k] += x.res[k];
+  state.gems += x.gems; state.sapphires += x.sapph;
+  stat('scouts');
+  const M = SCOUT_MISSIONS.find(m => m.id === x.m);
+  Sound.reward(); vibrate([30, 40, 60]);
+  if (btn) { const r = btn.getBoundingClientRect(); flyAbs(r.left + r.width / 2, r.top + r.height / 2, x.sapph ? '🔷' : '💎', 5, $('walletBtn')); }
+  walletPop();
+  const main = P.clickRes, parts = [`+${x.gems} 💎`];
+  if (x.sapph) parts.push('+1 🔷');
+  if (open && x.res[main]) parts.push(`+${fmt(x.res[main])} ${RES[main].icon}`);
+  showToast(`${M.icon} Разведка вернулась${x.pid !== cur() ? ' на ' + P.name : ''}: ${parts.join(' · ')}`, 3200);
+  saveLocal(); queueSync(800);
+  renderAll(); updateQuestBadge();
+}
+function scoutHtml(i0) {
+  const t = Date.now(), slots = scoutSlots(), busy = state.scout.length;
+  let html = `<div class="q-section" style="--i:${i0}"><span>🛰️ Разведка</span><span class="q-timer">кораблей в полёте: ${busy} из ${slots}</span></div>`;
+  state.scout.forEach((x, k) => {
+    const M = SCOUT_MISSIONS.find(m => m.id === x.m), P = PL(x.pid), done = t >= x.end;
+    const loot = [`${x.gems} 💎`, ...(x.sapph ? ['1 🔷'] : []), ...(x.res[P.clickRes] ? [`${fmt(x.res[P.clickRes])} ${RES[P.clickRes].icon}`] : [])].join(' · ');
+    html += `<div class="q-row scout-row ${done ? 'ready' : ''}" style="--i:${i0 + 1 + k}"><div class="q-ico">${M.icon}</div>
+      <div class="q-info"><div class="q-title">${M.name} <small>${P.icon}</small></div><div class="q-desc">Добыча: ${loot}</div>
+        ${done ? '' : `<div class="q-bar"><i data-from="${x.at}" data-until="${x.end}" style="width:${Math.min(100, (t - x.at) / (x.end - x.at) * 100).toFixed(1)}%"></i></div><div class="q-prog">вернётся через <b data-until="${x.end}">${fmtCountdownLong((x.end - t) / 1000)}</b></div>`}</div>
+      ${done ? `<button class="q-claim" data-scoutclaim="${k}" type="button">Забрать</button>` : ''}</div>`;
+  });
+  if (busy < slots) {
+    html += `<div class="scout-pick" style="--i:${i0 + 4}">${SCOUT_MISSIONS.map(M => `<button class="scout-btn" data-scout="${M.id}" type="button">
+      <span class="sb-ico">${M.icon}</span><span class="sb-time">${M.min < 60 ? M.min + ' мин' : M.min / 60 + ' ч'}</span><span class="sb-loot">${M.gems[0]}–${M.gems[1]} 💎${M.sapph ? ` · 🔷 ${Math.round(M.sapph * 100)}%` : ''}</span></button>`).join('')}</div>
+      <div class="scout-note" style="--i:${i0 + 5}">Корабль вернётся с ресурсами планеты «${PL(cur()).name}» — ${Math.round(Math.min(...SCOUT_MISSIONS.map(m => m.share)) * 100)}–${Math.round(Math.max(...SCOUT_MISSIONS.map(m => m.share)) * 100)}% дохода её построек за время полёта (в дальних полётах доля меньше, зато больше кристаллов).${slots < 3 ? ` Третий корабль — после ${SCOUT_SLOT3_PRESTIGE} престижей.` : ''}</div>`;
+  }
+  return html;
+}
+function weatherCardHtml(i) {
+  const w = weather(), nx = weatherNext();
+  if (w) return `<div class="weather-card on" style="--i:${i}"><span class="wc-ico">${w.ev.icon}</span><div class="wc-info"><b>Сейчас: ${w.ev.name}</b><span>${w.ev.desc} · у всех игроков · ещё <b data-until="${w.end}">${fmtCountdown((w.end - Date.now()) / 1000)}</b></span></div></div>`;
+  return `<div class="weather-card" style="--i:${i}"><span class="wc-ico">🌦️</span><div class="wc-info"><b>Космическая погода</b><span>Через <b data-until="${nx.start}">${fmtCountdownLong((nx.start - Date.now()) / 1000)}</b>: ${nx.ev.icon} ${nx.ev.name} — ${nx.ev.desc.toLowerCase()}. Каждые 2 часа на 20 минут.</span></div></div>`;
 }
 // ---------- Магазин и сундуки ----------
-function openShop() {
+function openShop(tab) {
   if (!playing) return;
-  renderShop();
-  $('shopOverlay').classList.add('open');
-  Sound.ui();
+  if (tab) ui.storeTab = tab;
+  closeAllOverlays();
+  if (ui.tab === 'shop') { renderPanel(); animatePanel(); } else openPanel('shop');
 }
 // сундуки текущего измерения и редкие образы из них
 const chestUni = (c) => c.uni || 'sol';
 const chestPool = (u) => COSMETICS.filter(x => x.chest && (x.uni || 'sol') === u);
-function renderShop() {
-  $('shopSapph').textContent = fmt(state.sapphires);
+// Магазин — вкладка-панель: сундуки, шапки, фоны, звуки тапа (переключатель — над содержимым)
+function storeHtml() {
+  const tab = ui.storeTab;
+  if (tab === 'hat' || tab === 'bg') { ui.shopTab = tab; return cosmeticsHtml(); }
+  if (tab === 'sounds') return soundShopHtml();
   const left = boostLeft();
-  $('shopBoost').hidden = !left;
-  if (left) $('shopBoost').textContent = `⚡ Ускоритель ×2 активен: ещё ${fmtCountdown(left / 1000)}`;
-  document.querySelectorAll('#shopTabs .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.id === ui.storeTab));
-  const chestsMode = ui.storeTab !== 'sounds';
-  $('chestList').hidden = !chestsMode; $('chestNote').hidden = !chestsMode; $('soundList').hidden = chestsMode;
-  if (!chestsMode) { renderSoundShop(); return; }
   const u = uniOf(cur()), U = UNIVERSES[u];
   const chestItems = chestPool(u);
   const owned = chestItems.filter(c => state.ownedCosmetics.includes(c.id)).length;
-  $('chestList').innerHTML = (u !== 'sol' ? `<div class="shop-uni">${U.icon} ${U.name}: свои сундуки и редкие образы</div>` : '') + CHESTS.filter(c => chestUni(c) === u).map((c, i) => `
+  return (left ? `<div class="shop-boost" style="--i:0">⚡ Ускоритель ×2 активен: ещё <b data-until="${state.boostUntil}">${fmtCountdown(left / 1000)}</b></div>` : '')
+    + (u !== 'sol' ? `<div class="shop-uni">${U.icon} ${U.name}: свои сундуки и редкие образы</div>` : '') + CHESTS.filter(c => chestUni(c) === u).map((c, i) => `
     <div class="chest-card" style="--c:${c.color};--i:${i}">
       <div class="chest-ico">${c.icon}</div>
       <div class="chest-info">
@@ -4000,13 +4196,20 @@ function renderShop() {
         <div class="chest-odds">💎 ${c.gems[0]}–${c.gems[1]} · ресурсы за ${c.resMin} мин${c.boostChance >= 1 ? ` · ⚡×2 на ${c.boostMin} мин` : ` · ⚡ ${Math.round(c.boostChance * 100)}%`} · 👑 ${c.itemChance >= 1 ? 'точно' : Math.round(c.itemChance * 100) + '%'}</div>
       </div>
       <button class="chest-buy" data-chest="${c.id}" type="button" ${state.sapphires >= c.price ? '' : 'disabled'}>Открыть<span>${c.price} 🔷</span></button>
-    </div>`).join('');
-  $('chestNote').textContent = `Редкие образы ${u === 'sol' ? 'из сундуков' : '«' + U.short + '»'}: собрано ${owned} из ${chestItems.length}`;
+    </div>`).join('')
+    + `<div class="chest-note">Редкие образы ${u === 'sol' ? 'из сундуков' : '«' + U.short + '»'}: собрано ${owned} из ${chestItems.length} · у вас 🔷 ${fmt(state.sapphires)}</div>
+    <div class="sheet-actions"><button class="btn-soft" data-action="goquests" type="button">🎯 Где взять 🔷?</button><button class="btn-soft" data-action="codes" type="button">🎁 Промокод</button></div>`;
+}
+function storeSig() {
+  const t = ui.storeTab;
+  if (t === 'hat' || t === 'bg') return 'st' + t + COSMETICS.map(c => state.ownedCosmetics.includes(c.id) ? 'o' : (c.code || c.chest) ? 'c' : costSig(c.cost || {})).join('') + state.unlocked.join() + state.unis.join() + JSON.stringify(state.look[cur()]);
+  if (t === 'sounds') return 'st' + t + state.tapSound + COSMETICS.filter(c => c.type === 'sound').map(c => ownsItem(c.id) ? 'o' : costSig(c.cost || {})).join('') + state.unis.join();
+  return 'st' + t + Math.floor(state.sapphires) + uniOf(cur()) + (boostLeft() > 0 ? 1 : 0) + state.ownedCosmetics.length;
 }
 // Звуки тапа: прослушать, купить за сапфиры, выбрать
-function renderSoundShop() {
+function soundShopHtml() {
   const items = COSMETICS.filter(c => c.type === 'sound');
-  $('soundList').innerHTML = `<div class="shop-uni">🔊 Звук тапа по планете — общий для всех планет</div>` + items.map((it, i) => {
+  return `<div class="shop-uni">🔊 Звук тапа по планете — общий для всех планет</div>` + items.map((it, i) => {
     const owned = ownsItem(it.id), on = state.tapSound === it.id, lock = itemLock(it);
     const btn = owned
       ? `<button class="chest-buy ${on ? 'on' : ''}" data-snd="${it.id}" type="button">${on ? '✓ Выбран' : 'Выбрать'}</button>`
@@ -4060,7 +4263,6 @@ function openChest(id, free) {
   $('chestRewards').innerHTML = '';
   $('chestTake').hidden = true;
   ov.classList.remove('opened');
-  $('shopOverlay').classList.remove('open');
   ov.classList.add('open');
   Sound.ui();
   setTimeout(revealChest, 1100);
@@ -4084,7 +4286,7 @@ function closeChest() {
   const had = chestPending;
   chestPending = null;
   renderAll();
-  if (had && !had.free) { renderShop(); $('shopOverlay').classList.add('open'); }
+  if (ui.tab === 'shop' || ui.tab === 'quests') renderPanel();
 }
 
 // ============================================================
@@ -4149,7 +4351,7 @@ function claimLoginReward() {
   saveLocal(); queueSync(800);
   $('loginRewardOverlay').classList.remove('open');
   renderHeaderAndEra(); updateQuestBadge.n = -1; updateQuestBadge();
-  if ($('questsOverlay').classList.contains('open')) renderQuests();
+  if (ui.tab === 'quests') renderPanel();
   if (R.chest) setTimeout(() => openChest(midChest().id, true), 450);
 }
 
@@ -4364,6 +4566,8 @@ function renderMap() {
     b.classList.toggle('locked', !isUnlocked(pid));
     b.classList.toggle('here', pid === cur());
     b.classList.toggle('sel', pid === ui.mapSel);
+    const ball = b.querySelector('.pl-ball');
+    if (ball && prefs.gfx !== false) mapThumb(ball, pid, isUnlocked(pid) ? ps(pid).era : 0);
   });
   $('planetChips').innerHTML = U.planets.map(pid => `
     <button class="pchip-btn ${pid === ui.mapSel ? 'sel' : ''} ${isUnlocked(pid) ? '' : 'locked'}" data-planet="${pid}" type="button">
@@ -4391,6 +4595,22 @@ function renderMap() {
     html += `<button class="hole-teaser ${inf.ready ? 'ready' : ''}" data-uni="${nu}" type="button"><span class="ht-ico">🕳️</span><span class="ht-txt"><b>${UNIVERSES[nu].hole}</b><i>${inf.ready ? 'Всё готово — можно входить!' : `Цели: ${done} из ${inf.reqs.length}`}</i></span><span>›</span></button>`;
   }
   $('planetInfo').innerHTML = html;
+}
+
+// Планеты на карте — той же объёмной графикой, что и в игре. Рисуем по одной за раз, чтобы карта открывалась сразу.
+const thumbQueue = [];
+function mapThumb(ball, pid, era) {
+  const key = pid + ':' + era;
+  if (ball.dataset.thumb === key) return;
+  if (PlanetGfx.hasThumb(pid, era, 96)) { const url = PlanetGfx.thumb(pid, era, 96); if (url) { ball.style.background = `center / cover no-repeat url(${url})`; ball.dataset.thumb = key; ball.classList.add('img'); } return; }
+  if (!thumbQueue.some(q => q.ball === ball)) thumbQueue.push({ ball, pid, era });
+  if (thumbQueue.length === 1) setTimeout(runThumbQueue, 60);
+}
+function runThumbQueue() {
+  const q = thumbQueue.shift();
+  if (!q) return;
+  if ($('mapOverlay').classList.contains('open')) { PlanetGfx.thumb(q.pid, q.era, 96); mapThumb(q.ball, q.pid, q.era); }
+  if (thumbQueue.length) setTimeout(runThumbQueue, 40);
 }
 
 // ---------- Чёрная дыра: переход в новое измерение ----------
@@ -4451,7 +4671,8 @@ function panelSig() {
   if (t === 'dev') return base + Math.floor(state.gems) + GLOBAL_PERKS.map(p => perk(p.id)).join() + PL(pid).perks.map(p => ppk(pid, p.id)).join()
     + prestigeInfo(pid).goals.map(g => g.ok ? 1 : (g.kind === 'stage' ? 0 : Math.floor(g.have / g.goal * 20))).join('') + prestigeCount(pid) + state.unlocked.join();
   if (t === 'top') { const l = myLocalEntry(ui.lbBoard, ui.lbPeriod); return base + lbVer + ui.lbBoard + ui.lbPeriod + (myProfile ? myProfile.rank + ':' + myProfile.score : '') + totalPrestige() + (l ? ':' + l.score : ''); }
-  if (t === 'shop') return base + ui.shopTab + COSMETICS.map(c => state.ownedCosmetics.includes(c.id) ? 'o' : (c.code || c.chest) ? 'c' : costSig(c.cost || {})).join('') + state.unlocked.join() + state.unis.join();
+  if (t === 'shop') return base + storeSig();
+  if (t === 'quests') return base + questsSig();
   return buildStructSig();
 }
 // Вкладка «Постройки» перестраивается целиком, только когда меняется набор карточек (этап, режим покупки, престиж).
@@ -4462,22 +4683,56 @@ function refreshUI() {
   renderHeaderAndEra();
   if (ui.tab === 'build' && lastPanelSig === buildStructSig()) patchBuildPanel();
   else if (ui.tab && panelSig() !== lastPanelSig) renderPanel();
+  if ((ui.tab === 'quests' || ui.tab === 'shop') && Date.now() - (refreshUI.tAt || 0) > 250) { refreshUI.tAt = Date.now(); patchTimers(); }
   updateQuestBadge();
 }
 
+// Ресурсы планеты — ровной сеткой во всю ширину; кристаллы и сапфиры — в кошельке рядом с ⚙️ (он же вход в магазин)
 function buildResourceBar() {
-  $('resourcesBar').innerHTML = PL(cur()).res.map(k =>
-    `<div class="res-card res-${k}"><span class="res-icon" style="background:${RES[k].tint}">${RES[k].icon}</span><div class="res-data"><span class="res-val" id="rv-${k}">0</span><span class="res-rate" id="rr-${k}"></span></div></div>`
-  ).join('')
-  // кошелёк: кристаллы и сапфиры в одной карточке
-  + `<div class="res-card res-wallet res-gems" title="Кристаллы и сапфиры">
-       <div class="wallet-line" title="Кристаллы"><span class="w-ico">💎</span><span class="res-val" id="rv-gems">0</span></div>
-       <div class="wallet-line sapph" title="Сапфиры"><span class="w-ico">🔷</span><span class="res-val" id="rv-sapphire">0</span></div>
-     </div>`;
+  const P = PL(cur()), bar = $('resourcesBar');
+  bar.style.setProperty('--n', P.res.length);
+  bar.innerHTML = P.res.map(k =>
+    `<div class="res-card res-${k} ${k === P.clickRes ? 'click-res' : ''}" title="${esc(RES[k].name)}"><span class="res-icon" style="background:${RES[k].tint}">${RES[k].icon}</span><div class="res-data"><span class="res-val" id="rv-${k}">0</span><span class="res-rate" id="rr-${k}"></span></div></div>`
+  ).join('');
 }
+// «Игроки» — одна кнопка меню для чата, топа, друзей и альянса (внутри — переключатель)
+const PLAYER_TABS = ['chat', 'top', 'social'];
+const navOf = (tab) => PLAYER_TABS.includes(tab) ? 'players' : tab;
 function syncTabButtons() {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
+  const nav = navOf(ui.tab);
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === nav));
   if (ui.tab) $('panelTitle').innerHTML = panelTitle();
+  renderPanelSeg();
+}
+function renderPanelSeg() {
+  const seg = $('panelSeg');
+  let items = null, sel = null;
+  if (PLAYER_TABS.includes(ui.tab)) {
+    const u = typeof chatUnread === 'function' && canOnline() ? chatUnread() : { ally: 0, dmTotal: 0 }, n = u.ally + u.dmTotal;
+    items = [['chat', '💬 Чат', n], ['top', '🏆 Топ'], ['friends', '👥 Друзья'], ['ally', '🛡️ Альянс']];
+    sel = ui.tab === 'social' ? ui.socialTab : ui.tab;
+  } else if (ui.tab === 'shop') {
+    items = [['chests', '🧰 Сундуки'], ['hat', '🎩 Шапки'], ['bg', '🖼️ Фоны'], ['sounds', '🔊 Звуки']];
+    sel = ui.storeTab;
+  }
+  seg.hidden = !items;
+  const html = items ? items.map(([id, label, badge]) => `<button class="ps-btn ${id === sel ? 'active' : ''}" data-seg="${id}" type="button">${label}${badge ? `<i>${badge > 9 ? '9+' : badge}</i>` : ''}</button>`).join('') : '';
+  if (seg._html !== html) { seg.innerHTML = html; seg._html = html; }
+}
+function selectSeg(id) {
+  if (PLAYER_TABS.includes(ui.tab)) {
+    if (id === 'chat' || id === 'top') { if (ui.tab !== id) openPanel(id); return; }
+    if (ui.tab === 'social' && ui.socialTab === id) return;
+    ui.socialTab = id; socialMsg.text = '';
+    if (ui.tab !== 'social') openPanel('social');
+    else { Sound.ui(); renderPanelSeg(); renderPanel(); animatePanel(); }
+    if (id === 'ally') fetchAlliances();
+  } else if (ui.tab === 'shop') {
+    if (ui.storeTab === id) return;
+    ui.storeTab = id; Sound.ui();
+    $('panelContent').scrollTop = 0;
+    renderPanelSeg(); renderPanel(); animatePanel();
+  }
 }
 function updateUserChip() {
   const name = myProfile ? myProfile.nickname : 'Гость';
@@ -4486,7 +4741,6 @@ function updateUserChip() {
   av.setAttribute('style', myProfile ? avatarStyle(name) : 'background:#334155');
   $('hudName').innerText = name;
 }
-function renderRankPill() { $('rankText').innerText = (myProfile && myProfile.rank) ? `#${myProfile.rank}` : 'Топ'; }
 function updateSoundBtn() { if ($('settingsOverlay').classList.contains('open')) renderSettings(); }
 function toggleSound() { Sound.toggle(); updateSoundBtn(); }
 
@@ -4511,11 +4765,15 @@ function renderHeaderAndEra() {
   const auto = perk('autoclicker') * 2 * clickGain(pid);
   P.res.forEach(k => {
     const v = $('rv-' + k); if (!v) return;
-    v.textContent = fmt(st.res[k]);
+    const vt = fmtShort(st.res[k]);
+    if (v.textContent !== vt) v.textContent = vt;
     const rate = k === P.clickRes ? r[k] + auto : (r[k] || 0);
-    $('rr-' + k).textContent = rate > 0 ? `+${fmt(rate)}/с` : RES[k].name;
+    const rt = rate > 0 ? `+${rate >= 1000 ? fmtShort(rate) : fmtRate(rate)}/с` : RES[k].name;
+    if ($('rr-' + k).textContent !== rt) $('rr-' + k).textContent = rt;
   });
-  if ($('rv-gems')) { $('rv-gems').textContent = fmt(state.gems); $('rv-sapphire').textContent = fmt(state.sapphires); }
+  const gt = fmtShort(state.gems), sp2 = fmtShort(state.sapphires);
+  if ($('rv-gems').textContent !== gt) $('rv-gems').textContent = gt;
+  if ($('rv-sapphire').textContent !== sp2) $('rv-sapphire').textContent = sp2;
   // престижи этой планеты; если в других (например, после чёрной дыры здесь ещё 0) — и сколько всего
   const prAll = totalPrestige(), prHere = prestigeCount(pid);
   const hs = `${P.icon} ${stageLabel(pid)} · ×${fmt(planetMult(pid))}${prHere ? ' · 🌀' + prHere : ''}${prAll > prHere ? ` · всего 🌀${fmt(prAll)}` : ''}`;
@@ -4526,8 +4784,12 @@ function renderHeaderAndEra() {
     bl ? `⚡×2 ${fmtCountdown(bl / 1000)}` : '', sp > 1 ? `⏳${Math.round(sp * 100)}%` : ''].filter(Boolean).join(' ');
   if ($('speedBadge').textContent !== sbt) $('speedBadge').textContent = sbt;
   $('speedBadge').classList.toggle('boost', !!(bl || fl || wl));
-  $('astText').innerText = activeAsteroid ? 'Бой!' : playing ? fmtCountdown(bossCooldown) : '—';
-  $('astPill').classList.toggle('alert', !!activeAsteroid);
+  // космическая погода: идёт сейчас — значок с таймером; до начала меньше 10 минут — предупреждение
+  const w = playing ? weather() : null, nx = w ? null : weatherNext(), soon = nx && nx.start - Date.now() < 600000;
+  const wp = $('weatherPill'), wt = w ? `${w.ev.icon} ${w.ev.name} · ${fmtCountdown((w.end - Date.now()) / 1000)}` : (playing && soon) ? `⏳ ${nx.ev.icon} ${nx.ev.name} через ${fmtCountdown((nx.start - Date.now()) / 1000)}` : '';
+  if (wp.hidden !== !wt) wp.hidden = !wt;
+  if (wt && wp.textContent !== wt) wp.textContent = wt;
+  wp.classList.toggle('soon', !w);
   // подсказки на кнопках меню: престиж готов, есть на что улучшить
   const devDot = canPrestige(pid) || GLOBAL_PERKS.some(p => perk(p.id) < p.max && state.gems >= perkCost(p, perk(p.id)))
     || P.perks.some(p => ppk(pid, p.id) < p.max && state.gems >= perkCost(p, ppk(pid, p.id)));
@@ -4535,8 +4797,8 @@ function renderHeaderAndEra() {
   $('dotDev').classList.toggle('pr', canPrestige(pid));
 
   const E = P.eras[st.era], N = P.eras[st.era + 1];
-  $('eraTitle').innerHTML = `<span class="era-num" style="--halo:${E.halo}">${stageLabel(pid)}</span> ${esc(E.name)}`;
-  $('nextEraTitle').innerText = N ? `Далее: ${N.name} · тап +${fmt(clickGain(pid))} ${RES[P.clickRes].icon}` : `Высшая ступень достигнута · тап +${fmt(clickGain(pid))} ${RES[P.clickRes].icon}`;
+  const et = `<span class="era-num" style="--halo:${E.halo}">${stageLabel(pid)}</span><span class="era-name">${esc(E.name)}</span>`;
+  if ($('eraTitle')._html !== et) { $('eraTitle').innerHTML = et; $('eraTitle')._html = et; $('eraTitle').title = N ? `Далее: ${N.name}` : 'Высшая ступень достигнута'; }
   const evolveBtn = $('evolveBtn');
   const dCost = eraCost(pid);
   if (dCost) {
@@ -4544,18 +4806,45 @@ function renderHeaderAndEra() {
     const pct = ratios.reduce((a, b) => a + b, 0) / ratios.length;
     $('eraFill').style.width = (pct * 100).toFixed(1) + '%';
     $('eraFill').classList.toggle('full', pct >= 1);
-    $('nextEraReq').innerHTML = costChips(dCost);
+    const ch = costChips(dCost);
+    if ($('nextEraReq')._html !== ch) { $('nextEraReq').innerHTML = ch; $('nextEraReq')._html = ch; }
     evolveBtn.style.display = 'block';
     evolveBtn.disabled = !canPay(dCost);
   } else {
     $('eraFill').style.width = '100%';
     $('eraFill').classList.add('full');
-    $('nextEraReq').innerHTML = `<span class="chip ok">Максимум достигнут</span>`;
+    if ($('nextEraReq')._html !== '') { $('nextEraReq').innerHTML = ''; $('nextEraReq')._html = ''; }
     evolveBtn.style.display = 'none';
   }
   if ($('mapOverlay').classList.contains('open') && mapSig() !== renderMap.sig) renderMap();
+  // картинка планеты на кнопке «Космос» — после того, как сама планета нарисуется (текстура уже будет готова)
+  const orbKey = pid + ':' + st.era + (prefs.gfx !== false);
+  if (updateMapOrb.key !== orbKey) { updateMapOrb.key = orbKey; clearTimeout(updateMapOrb.t); updateMapOrb.t = setTimeout(updateMapOrb, 400); }
 }
 
+// Подсказка «⭐ выгодно»: из построек, на которые хватает ресурсов, — та, что даёт больше дохода на потраченное.
+// Ресурсы сравниваем в «секундах дохода планеты»: редкий ресурс дороже частого.
+function bestBuilding(pid) {
+  const t = Date.now(), c = bestBuilding.c;
+  if (c && c.pid === pid && t - c.t < 1000) return c.id;
+  const r = rates(pid), st = ps(pid), P = PL(pid), mult = prodMult(pid);
+  const worth = {};
+  P.res.forEach(k => { worth[k] = 1 / Math.max(r[k] || 0, (k === P.clickRes ? clickGain(pid) * 2 : 0), (st.res[k] || 0) / 900, 1e-6); });
+  let best = null, bestScore = 0, n = 0;
+  for (const b of P.buildings) {
+    if (b.u > st.era) continue;
+    const cost = bulkCost(pid, b, 1);
+    if (!canPay(cost)) continue;
+    n++;
+    let gain = 0, spend = 0;
+    for (const k in b.prod) gain += b.prod[k] * mult * (worth[k] || 0);
+    for (const k in cost) spend += cost[k] * (worth[k.split(':')[1]] || 0);
+    const sc = spend > 0 ? gain / spend : 0;
+    if (sc > bestScore) { bestScore = sc; best = b.id; }
+  }
+  bestBuilding.c = { pid, t, id: n >= 2 ? best : null };
+  return bestBuilding.c.id;
+}
 function buildingCard(pid, b, mult, i) {
   const n = buyCount(pid, b);
   const cost = bulkCost(pid, b, n), count = ps(pid).counts[b.id] || 0, afford = canPay(cost);
@@ -4564,7 +4853,7 @@ function buildingCard(pid, b, mult, i) {
     <div class="card ${afford ? 'affordable' : ''}" data-card="${b.id}" style="--i:${i}">
       <div class="icon-tile t-${b.tab}">${b.icon}</div>
       <div class="card-info">
-        <div class="card-title"><span>${b.name}</span><span class="card-count" ${count ? '' : 'hidden'}>×${count}</span></div>
+        <div class="card-title"><span>${b.name}</span><span class="card-count" ${count ? '' : 'hidden'}>×${count}</span><span class="best-tag" ${bestBuilding(pid) === b.id ? '' : 'hidden'}>⭐ выгодно</span></div>
         <div class="card-desc">${b.desc}</div>
         <div class="card-prod">${prod}</div>
       </div>
@@ -4601,6 +4890,8 @@ function patchBuildPanel() {
     const cc = card.querySelector('.card-count'), cTxt = '×' + count;
     if (cc.textContent !== cTxt) cc.textContent = cTxt;
     if (cc.hidden !== !count) cc.hidden = !count;
+    const bt = card.querySelector('.best-tag'), isBest = bestBuilding(pid) === b.id;
+    if (bt && bt.hidden === isBest) bt.hidden = !isBest;
   }
   const mini = c.querySelector('.pp-mini');
   if (mini) {
@@ -4645,8 +4936,8 @@ function planetPerkEffect(p, lvl) {
 
 function panelTitle() {
   const P = PL(cur()), at = `<small>${P.icon} ${P.name}</small>`;
-  return ({ build: '🏗️ Постройки ' + at, dev: '🌀 Развитие ' + at, top: '🏆 Рейтинг', chat: '💬 Чат',
-    social: '👥 Друзья и альянсы', shop: '🎩 Образ ' + at })[ui.tab] || '';
+  return ({ build: '🏗️ Постройки ' + at, dev: '🌀 Развитие ' + at, top: '👥 Игроки', chat: '👥 Игроки', social: '👥 Игроки',
+    quests: '🎯 Задания', shop: '🛒 Магазин' + (ui.storeTab === 'hat' || ui.storeTab === 'bg' ? ' ' + at : '') })[ui.tab] || '';
 }
 
 function renderPanel() {
@@ -4691,16 +4982,29 @@ function renderPanel() {
       ${GLOBAL_PERKS.map(p => perkCard(p, perk(p.id), 'perk', 'perk-' + p.id, i++, p.effect(perk(p.id)))).join('')}
       <div class="section-header" style="--i:${i++}"><span>${P.icon} Перки планеты · ${P.name}</span><span></span></div>
       ${P.perks.map(p => perkCard(p, ppk(pid, p.id), 'pperk', 'pp-' + p.id, i++, planetPerkEffect(p, ppk(pid, p.id)))).join('')}
-      <div class="shop-note" style="--i:${i++}">Кристаллы дают престиж, астероиды, сундуки и квесты.${allyBonus ? ` Бонус альянса: +${Math.round(allyBonus * 100)}% к доходу.` : ''}${uniMult() > 1 ? ` Бонус измерений: +${Math.round((uniMult() - 1) * 100)}%.` : ''}</div>`;
+      <div class="shop-note" style="--i:${i++}">Кристаллы дают престиж, астероиды, разведка, сундуки и задания.${allyBonus ? ` Бонус альянса: +${Math.round(allyBonus * 100)}% к доходу.` : ''}${uniMult() > 1 ? ` Бонус измерений: +${Math.round((uniMult() - 1) * 100)}%.` : ''}</div>`;
+  } else if (tab === 'quests') {
+    container.innerHTML = questsHtml();
   } else if (tab === 'shop') {
+    container.innerHTML = storeHtml();
+  }
+  if (tab === 'quests' || tab === 'shop') {
+    container.scrollTop = scroll;
+    lastPanelSig = panelSig();
+    return;
+  }
+  if (tab === 'build') renderBuildPanel(container, pid, P, st);
+  container.scrollTop = scroll;
+  lastPanelSig = panelSig();
+}
+// Образ планеты: шапки и фоны (во вкладке «Магазин»)
+function cosmeticsHtml() {
+  const pid = cur(), P = PL(pid);
+  {
     const look = state.look[pid];
     // образы закрытых измерений не показываем — пусть будут сюрпризом
     const items = COSMETICS.filter(c => c.type === ui.shopTab && (!c.uni || state.unis.includes(c.uni)));
-    container.innerHTML = `
-      <div class="seg" style="--i:0">
-        <button class="seg-btn ${ui.shopTab === 'hat' ? 'active' : ''}" data-action="shoptab" data-id="hat" type="button">🎩 Шапки</button>
-        <button class="seg-btn ${ui.shopTab === 'bg' ? 'active' : ''}" data-action="shoptab" data-id="bg" type="button">🖼️ Фоны</button>
-      </div>
+    return `
       <div class="shop-note" style="--i:1">Образ для планеты <b>${P.icon} ${P.name}</b> — у каждой планеты свой.</div>
       ${items.map((item, idx) => {
         const owned = state.ownedCosmetics.includes(item.id);
@@ -4727,8 +5031,11 @@ function renderPanel() {
             ${btn}
           </div>`;
       }).join('')}`;
-  } else {
-    // все постройки планеты в одной вкладке — по порядку открытия; сверху — сколько осталось до престижа
+  }
+}
+// все постройки планеты в одной вкладке — по порядку открытия; сверху — сколько осталось до престижа
+function renderBuildPanel(container, pid, P, st) {
+  {
     const mult = prodMult(pid);
     const list = P.buildings.map((b, k) => ({ b, k })).sort((x, y) => x.b.u - y.b.u || x.k - y.k).map(x => x.b);
     const open = list.filter(b => b.u <= st.era);
@@ -4738,8 +5045,6 @@ function renderPanel() {
       + (next ? `<div class="card teaser" style="--i:${Math.min(open.length + 2, 15)}"><div class="icon-tile locked-tile">${next.icon}</div><div class="card-info"><div class="card-title"><span>🔒 ${next.name}</span></div><div class="card-desc" style="margin:0;">Откроется: ${stageLabel(pid, next.u)} «${P.eras[next.u].name}»</div></div></div>` : '')
       + (!open.length && !next ? '<div class="empty"><div class="empty-ico">🌌</div><div class="empty-text">Здесь пока пусто</div></div>' : '');
   }
-  container.scrollTop = scroll;
-  lastPanelSig = panelSig();
 }
 function renderAll() { renderHeaderAndEra(); renderPanel(); }
 function animatePanel() {
@@ -4752,6 +5057,7 @@ function animatePanel() {
 function openPanel(name) {
   const was = ui.tab;
   ui.tab = name;
+  if (PLAYER_TABS.includes(name)) ui.lastPlayers = name;
   document.body.classList.add('panel-open');
   $('panelSheet').setAttribute('aria-hidden', 'false');
   syncTabButtons();
@@ -4771,7 +5077,19 @@ function closePanel() {
   resizeCanvas();
   Sound.ui();
 }
-function selectTab(name) { if (ui.tab === name) closePanel(); else openPanel(name); }
+function selectTab(name) {
+  if (name === 'map') { openMap(); return; }
+  if (name === 'players') { if (PLAYER_TABS.includes(ui.tab)) closePanel(); else openPanel(ui.lastPlayers || 'top'); return; }
+  if (ui.tab === name) closePanel(); else openPanel(name);
+}
+// центральная кнопка «Космос»: картинка текущей планеты (новой графикой), иначе — её значок
+function updateMapOrb() {
+  const orb = document.querySelector('#navMap .map-orb');
+  if (!orb) return;
+  const url = prefs.gfx !== false ? PlanetGfx.thumb(cur(), ps(cur()).era, 96) : null;
+  orb.classList.toggle('img', !!url);
+  orb.style.backgroundImage = url ? `url(${url})` : '';
+}
 
 function setupEvents() {
   $('tabsBar').addEventListener('click', (e) => { const btn = e.target.closest('.tab-btn'); if (btn) selectTab(btn.dataset.tab); });
@@ -4790,10 +5108,11 @@ function setupEvents() {
     else if (a === 'lbperiod') setLeaderboard(ui.lbBoard, id);
     else if (a === 'buymode') setBuyMode(id);
     else if (a === 'codes') openCodes();
-    else if (a === 'chests') openShop();
+    else if (a === 'chests') openShop('chests');
+    else if (a === 'goquests') openPanel('quests');
     else if (a === 'player') openPlayer(btn.dataset.nick || id);
     else if (a === 'alliance') openAlliance(+id);
-    else if (a === 'socialtab') { if (ui.socialTab !== id) { ui.socialTab = id; socialMsg.text = ''; Sound.ui(); renderPanel(); animatePanel(); if (id === 'ally') fetchAlliances(); } }
+    else if (a === 'socialtab') selectSeg(id);
     else if (a === 'copycode') copyText(id, 'Код скопирован — отправьте его другу');
     else if (a === 'sharecode') shareFriendCode(id);
     else if (a === 'addfriend') addFriend();
@@ -4808,8 +5127,25 @@ function setupEvents() {
     else if (a === 'chatback') { ui.chatWith = null; chatShellVer++; Sound.ui(); renderPanel(); fetchChatSummary(); }
     else if (a === 'chatsend') sendChat();
     else if (a === 'chatdel' || a === 'chatmute') chatAdmin(a, id);
-    else if (a === 'gofriends') { ui.socialTab = 'friends'; openPanel('social'); }
-    else if (a === 'goally') { ui.socialTab = 'ally'; openPanel('social'); }
+    else if (a === 'gofriends') { if (ui.tab === 'social') selectSeg('friends'); else { ui.socialTab = 'friends'; openPanel('social'); } }
+    else if (a === 'goally') { if (ui.tab === 'social') selectSeg('ally'); else { ui.socialTab = 'ally'; openPanel('social'); } }
+  });
+  // задания, разведка, магазин — кнопки без data-action
+  $('panelContent').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    if (b.classList.contains('q-claim') && b.dataset.qkind) { if (b.dataset.qkind === 'login') openLoginReward(); else claimQuest(b.dataset.qkind, b.dataset.qid, b); return; }
+    if (b.dataset.scout) { scoutLaunch(b.dataset.scout); return; }
+    if (b.dataset.scoutclaim !== undefined) { scoutClaim(+b.dataset.scoutclaim, b); return; }
+    if (b.dataset.chest) { openChest(b.dataset.chest); return; }
+    if (b.dataset.play) { const st = b.dataset.play; Sound.tap(false, st, 1); setTimeout(() => Sound.tap(false, st, 2), 170); setTimeout(() => Sound.tap(true, st, 3), 340); return; }
+    if (b.dataset.snd) handleCosmetic(b.dataset.snd);
+  });
+  $('panelSeg').addEventListener('click', (e) => { const b = e.target.closest('.ps-btn'); if (b) selectSeg(b.dataset.seg); });
+  $('walletBtn').addEventListener('click', () => { if (!playing) return; if (ui.tab === 'shop') closePanel(); else openShop(); });
+  $('weatherPill').addEventListener('click', () => {
+    const w = weather(), nx = weatherNext();
+    showToast(w ? `${w.ev.icon} ${w.ev.name}: ${w.ev.desc.toLowerCase()} — у всех игроков ещё ${fmtCountdown((w.end - Date.now()) / 1000)}` : `${nx.ev.icon} Скоро ${nx.ev.name}: ${nx.ev.desc.toLowerCase()}`, 3500);
   });
   // карточка «До престижа» в постройках — переход во вкладку «Развитие»
   $('panelContent').addEventListener('click', (e) => { if (e.target.closest('.pp-mini')) { Sound.ui(); openPanel('dev'); } });
@@ -4845,8 +5181,6 @@ function setupEvents() {
   $('settingsOverlay').addEventListener('click', (e) => { if (e.target === $('settingsOverlay')) $('settingsOverlay').classList.remove('open'); });
   $('allyOverlay').addEventListener('click', (e) => { if (e.target === $('allyOverlay')) $('allyOverlay').classList.remove('open'); });
   $('evolveBtn').addEventListener('click', evolveEra);
-  $('rankPill').addEventListener('click', () => { if (playing) openPanel('top'); });
-  $('mapBtn').addEventListener('click', openMap);
   $('mapClose').addEventListener('click', () => { closeMap(); Sound.ui(); });
   $('mapOverlay').addEventListener('click', (e) => {
     const pl = e.target.closest('.pl[data-planet], .pchip-btn[data-planet]');
@@ -4877,24 +5211,7 @@ function setupEvents() {
   $('nickLogout').addEventListener('click', () => { $('nickOverlay').classList.remove('open'); logout({ ask: false, skipSync: true }); });
   $('profileOverlay').addEventListener('click', (e) => { if (e.target === $('profileOverlay')) $('profileOverlay').classList.remove('open'); });
   $('updateGo').addEventListener('click', downloadUpdate);
-  // квесты, магазин, промокоды
-  $('questBtn').addEventListener('click', openQuests);
-  $('shopBtn').addEventListener('click', openShop);
-  $('questsClose').addEventListener('click', () => { $('questsOverlay').classList.remove('open'); Sound.ui(); });
-  $('questsOverlay').addEventListener('click', (e) => {
-    const b = e.target.closest('.q-claim');
-    if (b && b.dataset.qkind === 'login') { $('questsOverlay').classList.remove('open'); openLoginReward(); return; }
-    if (b) { claimQuest(b.dataset.qkind, b.dataset.qid, b); return; }
-    if (e.target === $('questsOverlay')) $('questsOverlay').classList.remove('open');
-  });
-  $('shopClose').addEventListener('click', () => { $('shopOverlay').classList.remove('open'); Sound.ui(); });
-  $('chestList').addEventListener('click', (e) => { const b = e.target.closest('.chest-buy'); if (b && !b.disabled) openChest(b.dataset.chest); });
-  $('shopTabs').addEventListener('click', (e) => { const b = e.target.closest('.seg-btn'); if (b && ui.storeTab !== b.dataset.id) { ui.storeTab = b.dataset.id; Sound.ui(); renderShop(); } });
-  $('soundList').addEventListener('click', (e) => {
-    const pl = e.target.closest('[data-play]');
-    if (pl) { const st = pl.dataset.play; Sound.tap(false, st, 1); setTimeout(() => Sound.tap(false, st, 2), 170); setTimeout(() => Sound.tap(true, st, 3), 340); return; }
-    const b = e.target.closest('[data-snd]'); if (b && !b.disabled) handleCosmetic(b.dataset.snd);
-  });
+  // промокоды, обучение, сундуки
   $('coachNext').addEventListener('click', tutNext);
   $('coachSkip').addEventListener('click', tutSkip);
   $('chestOverlay').addEventListener('click', (e) => { if (e.target.closest('#chestTake')) return; revealChest(); });
@@ -4904,9 +5221,6 @@ function setupEvents() {
   $('loginRewardOverlay').addEventListener('click', (e) => { if (e.target === $('loginRewardOverlay')) $('loginRewardOverlay').classList.remove('open'); });
   $('wkClaim').addEventListener('click', claimWeekly);
   $('weeklyOverlay').addEventListener('click', (e) => { if (e.target === $('weeklyOverlay')) $('weeklyOverlay').classList.remove('open'); });
-  $('shopQuests').addEventListener('click', () => { $('shopOverlay').classList.remove('open'); openQuests(); });
-  $('shopCode').addEventListener('click', openCodes);
-  $('shopOverlay').addEventListener('click', (e) => { if (e.target === $('shopOverlay')) $('shopOverlay').classList.remove('open'); });
   $('codeCancel').addEventListener('click', () => { $('codeOverlay').classList.remove('open'); Sound.ui(); });
   $('codeSubmit').addEventListener('click', submitCode);
   $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitCode(); });
@@ -4929,9 +5243,7 @@ window.__terraBack = function () {
   if ($('settingsOverlay').classList.contains('open')) { $('settingsOverlay').classList.remove('open'); return true; }
   if (forcedUpdate) return true;   // окно «Нужно обновление» не закрывается
   if ($('updateOverlay').classList.contains('open')) { $('updateOverlay').classList.remove('open'); return true; }
-  if ($('questsOverlay').classList.contains('open')) { $('questsOverlay').classList.remove('open'); return true; }
   if ($('chestOverlay').classList.contains('open')) { if ($('chestOverlay').classList.contains('opened')) closeChest(); else revealChest(); return true; }
-  if ($('shopOverlay').classList.contains('open')) { $('shopOverlay').classList.remove('open'); return true; }
   if ($('codeOverlay').classList.contains('open')) { $('codeOverlay').classList.remove('open'); return true; }
   if (ui.tab) { closePanel(); return true; }
   return false;
@@ -4956,13 +5268,13 @@ setInterval(() => {
   if (!document.hidden) state.stats.playSec += dt;
 
   if (!activeAsteroid && !cinemaOpen && !traveling) {
-    bossCooldown -= dt;
+    bossCooldown -= dt * weatherMult('ast');
     if (bossCooldown <= 0) spawnAsteroid();
   } else if (activeAsteroid && !document.hidden && performance.now() - astStepAt > 600) {
     stepAsteroid(dt);   // кадры не идут — двигаем астероид отсюда, чтобы таймер не замирал
   }
   if (!star && !cinemaOpen && !traveling && !document.hidden && !tutOn()) {
-    starCooldown -= dt;
+    starCooldown -= dt * weatherMult('stars');
     if (starCooldown <= 0) spawnStar();
   }
 
@@ -4982,8 +5294,27 @@ setInterval(() => {
       autoFx.gain = 0;
     }
   }
+  // раз в секунду: вернулись разведчики, началась космическая погода
+  if (now - (loopSec || 0) > 1000) { loopSec = now; scoutWatch(now); weatherWatch(); }
   refreshUI();
 }, 100);
+let loopSec = 0;
+function scoutWatch(now) {
+  const back = state.scout.filter(x => !x.n && now >= x.end);
+  if (!back.length) return;
+  back.forEach(x => { x.n = 1; });
+  if (!screenBusy() && ui.tab !== 'quests') showToast(`🛰️ ${back.length > 1 ? 'Разведчики вернулись' : 'Разведчик вернулся'} — заберите добычу во вкладке «Задания»`, 3500);
+  Sound.coin(); updateQuestBadge.n = -1; updateQuestBadge();
+}
+function weatherWatch() {
+  const w = weather();
+  if (!w || state.stats.wslot === w.slot) return;
+  state.stats.wslot = w.slot; stat('weather');
+  if (!document.hidden) { showToast(`${w.ev.icon} Космическая погода: ${w.ev.name}! ${w.ev.desc} — ${WEATHER_LEN_MIN} минут у всех игроков`, 4500); Sound.unlock(); }
+  if (w.ev.ast && !activeAsteroid) bossCooldown = Math.min(bossCooldown, 8);
+  if (w.ev.stars) starCooldown = Math.min(starCooldown, 6);
+  saveLocal();
+}
 
 setInterval(() => { if (playing) saveLocal(); }, 5000);
 setInterval(() => { if (playing) syncNow(); }, 30000);

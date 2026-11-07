@@ -105,41 +105,27 @@
   .sync-dot.demo { background: #a78bfa; }
   @keyframes blink { 50% { opacity: 0.3; } }
 
-  /* ресурсы — компактная лента */
-  .resources-bar { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -10px; padding: 0 10px; }
-  .resources-bar::-webkit-scrollbar { display: none; }
-  .res-card { flex: 0 0 auto; background: rgba(6, 10, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 99px; padding: 3px 11px 3px 3px; display: flex; align-items: center; gap: 6px; min-width: 0; animation: rise 0.35s ease both; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-  .res-icon { font-size: 0.9rem; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; flex-shrink: 0; }
-  .res-gems { background: rgba(88, 28, 135, 0.45); border-color: rgba(192, 132, 252, 0.5); }
-  .res-gems.pop { animation: pop 0.45s ease; }
+  /* ресурсы текущей планеты — ровная сетка, все видны сразу */
+  .resources-bar { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 5px; }
+  .res-card { min-width: 0; background: rgba(6, 10, 24, 0.66); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 4px 4px 4px 3px; display: flex; align-items: center; gap: 3px; animation: rise 0.35s ease both; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .res-icon { font-size: 0.8rem; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; flex-shrink: 0; background: none !important; }
   .res-data { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; }
-  .res-val { font-weight: 800; font-size: 0.8rem; color: #fff; }
-  .res-rate { font-size: 0.56rem; color: var(--text-dim); white-space: nowrap; }
-  .res-wallet { gap: 8px; padding: 3px 11px; }
-  .wallet-line { display: flex; align-items: center; gap: 4px; line-height: 1.15; }
-  .wallet-line .w-ico { font-size: 0.8rem; }
-  .wallet-line .res-val { font-size: 0.8rem; }
-  .wallet-line.sapph .res-val { color: #93c5fd; }
-
-  /* ---------- круглые кнопки по бокам ---------- */
-  .side-col { position: absolute; z-index: 25; top: var(--hud-h, 96px); display: flex; flex-direction: column; gap: 9px; pointer-events: none; transition: top 0.3s ease; }
-  .side-col.left { left: 10px; align-items: center; }
-  .side-col.right { right: 10px; align-items: center; }
-  .fab { pointer-events: auto; position: relative; width: 50px; display: flex; flex-direction: column; align-items: center; gap: 3px; background: none; border: none; cursor: pointer; padding: 0; }
-  .fab-ico { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 1.3rem; background: rgba(6, 10, 24, 0.75); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: transform 0.15s; }
-  .fab:active .fab-ico { transform: scale(0.9); }
-  .fab-lbl { font-size: 0.58rem; font-weight: 800; color: #e6ecff; text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; }
-  .fab.map-btn .fab-ico { background: linear-gradient(135deg, rgba(91, 140, 255, 0.55), rgba(167, 139, 250, 0.45)); border-color: rgba(167, 139, 250, 0.75); box-shadow: 0 0 16px rgba(124, 58, 237, 0.45); }
-  .fab.ast { cursor: default; }
-  /* панель открыта — кнопки по бокам компактнее, таймер астероида прячем */
-  body.panel-open .fab-lbl, body.panel-open .fab.ast { display: none; }
-  body.panel-open .fab-ico { width: 40px; height: 40px; font-size: 1.1rem; }
-  body.panel-open .side-col { gap: 7px; }
-  .fab.ast.alert .fab-ico { border-color: #fb923c; box-shadow: 0 0 16px rgba(251, 146, 60, 0.6); animation: blink 1s infinite; }
-  .fab.glow .fab-ico { border-color: rgba(250, 204, 21, 0.85); box-shadow: 0 0 16px rgba(250, 204, 21, 0.55); animation: sideGlow 1.6s ease-in-out infinite; }
-  @keyframes sideGlow { 50% { box-shadow: 0 0 24px rgba(250, 204, 21, 0.8); } }
-  .q-badge { position: absolute; top: -4px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #ef4444; color: #fff; font-size: 0.62rem; font-weight: 900; display: grid; place-items: center; box-shadow: 0 0 0 2px #0b1026; }
-  .q-badge[hidden] { display: none; }
+  .res-val { font-weight: 800; font-size: 0.74rem; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: clip; letter-spacing: -0.01em; }
+  .res-rate { font-size: 0.54rem; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res-card.click-res { border-color: rgba(250, 204, 21, 0.35); }
+  /* кошелёк = вход в магазин */
+  .wallet-btn { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; height: 36px; padding: 0 30px 0 10px; border-radius: 99px; cursor: pointer; background: linear-gradient(135deg, rgba(88, 28, 135, 0.55), rgba(30, 58, 138, 0.55)); border: 1px solid rgba(192, 132, 252, 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); line-height: 1; }
+  .wallet-btn:active { transform: scale(0.95); }
+  .wb-line { display: flex; align-items: center; gap: 3px; font-size: 0.66rem; }
+  .wb-line b { font-weight: 900; font-size: 0.74rem; color: #f5f3ff; }
+  .wb-line.sapph b { color: #bfdbfe; }
+  .wb-cart { position: absolute; right: 3px; top: 50%; margin-top: -13px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 0.8rem; background: rgba(255, 255, 255, 0.12); }
+  .wallet-btn.pop { animation: pop 0.45s ease; }
+  /* бонусы и космическая погода — под шапкой, только когда есть */
+  .buff-row { position: absolute; z-index: 24; top: calc(var(--hud-h, 96px) - 4px); left: 0; right: 0; display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; pointer-events: none; padding: 0 10px; }
+  .buff-row > * { pointer-events: auto; }
+  .weather-pill { font-size: 0.66rem; font-weight: 800; color: #fef3c7; background: linear-gradient(135deg, rgba(234, 88, 12, 0.5), rgba(124, 58, 237, 0.45)); border: 1px solid rgba(253, 186, 116, 0.7); padding: 3px 9px; border-radius: 99px; box-shadow: 0 0 14px rgba(251, 146, 60, 0.35); cursor: pointer; white-space: nowrap; }
+  body.panel-open.short .buff-row { display: none; }
 
   .boss-alert {
     position: absolute; top: calc(var(--hud-h, 96px) + 2px); left: 50%; transform: translateX(-50%); z-index: 26;
@@ -155,35 +141,44 @@
   /* ---------- низ: эпоха и меню ---------- */
   .dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 40; max-width: 640px; margin: 0 auto; padding: 0 8px calc(6px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
   .dock > * { pointer-events: auto; }
-  .era-card { background: rgba(7, 12, 28, 0.86); border: 1px solid var(--stroke-strong); border-radius: 16px; padding: 8px 12px 9px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); transition: padding 0.25s; }
-  .era-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .era-title { font-weight: 800; font-size: 0.8rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-  .era-num { font-size: 0.62rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 7px; border-radius: 99px; color: #0b1020; background: var(--halo); box-shadow: 0 0 10px var(--halo); }
-  .era-next { font-size: 0.62rem; color: var(--text-dim); margin-top: 2px; }
-  .era-progress { height: 5px; background: rgba(255, 255, 255, 0.09); border-radius: 99px; margin: 7px 0 6px; overflow: hidden; }
+  .era-card { background: rgba(7, 12, 28, 0.86); border: 1px solid var(--stroke-strong); border-radius: 16px; padding: 7px 8px 7px 12px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+  .era-top { display: flex; align-items: center; gap: 10px; }
+  .era-main { flex: 1; min-width: 0; }
+  .era-title { font-weight: 800; font-size: 0.78rem; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .era-title .era-name { overflow: hidden; text-overflow: ellipsis; }
+  .era-num { flex-shrink: 0; font-size: 0.6rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 7px; border-radius: 99px; color: #0b1020; background: var(--halo); box-shadow: 0 0 10px var(--halo); }
+  .era-progress { height: 5px; background: rgba(255, 255, 255, 0.09); border-radius: 99px; margin-top: 6px; overflow: hidden; }
   .era-fill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #22d3ee, #34d399); transition: width 0.25s ease; }
   .era-fill.full { background: linear-gradient(90deg, #34d399, #a3e635, #34d399); background-size: 200% 100%; animation: shimmerBar 1.2s linear infinite; }
   @keyframes shimmerBar { to { background-position: -200% 0; } }
-  .era-req { display: flex; flex-wrap: wrap; gap: 4px; min-height: 18px; }
-  .btn-evolve { background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 8px 14px; border-radius: 11px; font-weight: 800; font-size: 0.76rem; cursor: pointer; white-space: nowrap; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); flex-shrink: 0; }
+  .era-req { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .era-req:empty { display: none; }
+  .btn-evolve { background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 9px 14px; border-radius: 12px; font-weight: 800; font-size: 0.76rem; cursor: pointer; white-space: nowrap; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); flex-shrink: 0; }
   .btn-evolve:disabled { background: #19223e; color: #66749a; box-shadow: none; cursor: not-allowed; }
   .btn-evolve:not(:disabled) { animation: glowPulse 1.6s ease-in-out infinite; }
   .btn-evolve:active:not(:disabled) { transform: scale(0.95); }
   @keyframes glowPulse { 50% { box-shadow: 0 4px 22px rgba(52, 211, 153, 0.7); } }
   /* пока открыта панель — карточка эпохи в одну строку */
-  body.panel-open .era-card { padding: 6px 10px 7px; }
-  body.panel-open .era-next, body.panel-open .era-req { display: none; }
-  body.panel-open .era-progress { margin: 5px 0 0; }
+  body.panel-open .era-req { display: none; }
+  body.panel-open .era-card { padding-top: 5px; padding-bottom: 5px; }
+  body.panel-open .btn-evolve { padding: 7px 12px; }
 
-  .tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 5px; border-radius: 20px; background: rgba(5, 8, 20, 0.92); border: 1px solid var(--stroke); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 5px; border-radius: 20px; background: rgba(5, 8, 20, 0.92); border: 1px solid var(--stroke); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
   .tab-btn { padding: 6px 0 5px; background: transparent; border: none; border-radius: 14px; color: var(--text-faint); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; min-width: 0; }
-  .tab-ico { font-size: 1.2rem; line-height: 1; filter: grayscale(0.55); transition: transform 0.2s, filter 0.2s; }
-  .tab-lbl { font-size: 0.55rem; font-weight: 800; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .tab-ico { font-size: 1.22rem; line-height: 1; filter: grayscale(0.55); transition: transform 0.2s, filter 0.2s; }
+  .tab-lbl { font-size: 0.58rem; font-weight: 800; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .tab-btn.active { color: #fff; background: rgba(91, 140, 255, 0.24); }
   .tab-btn.active .tab-ico { filter: none; transform: translateY(-1px) scale(1.1); animation: tabBounce 0.35s ease; }
   .tab-btn.active::after { content: ''; position: absolute; bottom: 1px; width: 16px; height: 2px; border-radius: 2px; background: var(--accent); }
-  .tab-dot { position: absolute; top: 3px; right: calc(50% - 16px); width: 9px; height: 9px; border-radius: 50%; background: #facc15; box-shadow: 0 0 0 2px #050814, 0 0 8px #facc15; }
+  .tab-dot { position: absolute; top: 3px; right: calc(50% - 18px); width: 9px; height: 9px; border-radius: 50%; background: #facc15; box-shadow: 0 0 0 2px #050814, 0 0 8px #facc15; }
+  .tab-dot.num { width: auto; min-width: 16px; height: 16px; padding: 0 4px; top: 0; right: calc(50% - 22px); background: #ef4444; color: #fff; font-style: normal; font-size: 0.58rem; font-weight: 900; display: grid; place-items: center; box-shadow: 0 0 0 2px #050814; }
+  .tab-dot.pr { background: #e879f9; box-shadow: 0 0 0 2px #050814, 0 0 10px #e879f9; }
   @keyframes tabBounce { 40% { transform: translateY(-4px) scale(1.2); } }
+  /* «Космос» — круглая кнопка в центре: текущая планета, открывает карту */
+  .tab-map { color: #e9e5ff; }
+  .map-orb { width: 48px; height: 48px; margin-top: -24px; border-radius: 50%; display: grid; place-items: center; font-size: 1.5rem; background: radial-gradient(circle at 35% 30%, rgba(167, 139, 250, 0.95), rgba(67, 56, 202, 0.95) 60%, rgba(30, 27, 75, 1)); border: 2px solid rgba(196, 181, 253, 0.85); box-shadow: 0 0 0 4px rgba(5, 8, 20, 0.92), 0 0 22px rgba(124, 58, 237, 0.65); transition: transform 0.15s; background-size: cover; background-position: center; }
+  .tab-map:active .map-orb { transform: scale(0.92); }
+  .map-orb.img span { opacity: 0; }
 
   /* ---------- выезжающая панель ---------- */
   .panel-sheet {
@@ -198,14 +193,27 @@
   }
   body.panel-open .panel-sheet { transform: none; visibility: visible; transition: transform 0.34s cubic-bezier(0.2, 0.9, 0.3, 1); }
   /* низкий экран (панель на Twitch, телефон боком): открытая панель занимает всё место между шапкой и меню */
-  body.short.panel-open .era-card, body.short.panel-open .side-col { display: none; }
+  body.short.panel-open .era-card { display: none; }
   body.short .panel-head { padding: 9px 10px 5px 14px; }
-  @media (max-width: 340px) { .tab-lbl { font-size: 0.5rem; letter-spacing: -0.01em; } }
+  @media (max-width: 360px) { .res-icon { width: 14px; font-size: 0.66rem; } .res-val { font-size: 0.66rem; } .res-rate { font-size: 0.5rem; } .resources-bar { gap: 3px; } }
+  @media (max-width: 340px) { .tab-lbl { font-size: 0.52rem; letter-spacing: -0.01em; } .wallet-btn { padding-right: 8px; } .wb-cart { display: none; } }
+  /* настройки: действия аккаунта — компактным списком */
+  .settings-sheet .sheet-stack { flex-shrink: 0; gap: 0; border-radius: 16px; overflow: hidden; border: 1px solid var(--stroke); background: rgba(255, 255, 255, 0.03); }
+  .settings-sheet .sheet-stack > .btn-soft, .settings-sheet .sheet-stack > .btn-main { border-radius: 0; border: none; border-bottom: 1px solid rgba(255, 255, 255, 0.06); background: transparent; box-shadow: none; text-align: left; padding: 12px 14px; font-size: 0.8rem; }
+  .settings-sheet .sheet-stack > .btn-main { color: #c7d2fe; }
+  .settings-sheet .sheet-stack > .btn-soft.danger { color: #fda4af; background: rgba(244, 63, 94, 0.06); }
+  .settings-sheet .sheet-stack > :last-child { border-bottom: none; }
+  .settings-sheet .sheet-stack > .set-text { padding: 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
   html.twitch #nickLogout { display: none; }
   .panel-head { position: relative; display: flex; align-items: center; gap: 8px; padding: 14px 12px 8px 16px; flex-shrink: 0; touch-action: none; cursor: grab; }
   .sheet-grip { position: absolute; top: 6px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); }
   .panel-title { flex: 1; min-width: 0; font-weight: 900; font-size: 0.98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .panel-title small { font-size: 0.66rem; color: var(--text-dim); font-weight: 700; margin-left: 6px; }
+  .panel-seg { display: flex; gap: 4px; padding: 0 10px 8px; flex-shrink: 0; overflow-x: auto; scrollbar-width: none; }
+  .panel-seg::-webkit-scrollbar { display: none; }
+  .ps-btn { flex: 1 0 auto; border: 1px solid var(--stroke); background: rgba(255, 255, 255, 0.04); color: var(--text-dim); border-radius: 99px; padding: 7px 10px; font-weight: 800; font-size: 0.72rem; cursor: pointer; white-space: nowrap; position: relative; }
+  .ps-btn.active { color: #fff; background: linear-gradient(135deg, rgba(91, 140, 255, 0.45), rgba(167, 139, 250, 0.35)); border-color: rgba(148, 177, 255, 0.6); }
+  .ps-btn i { font-style: normal; margin-left: 4px; background: #ef4444; color: #fff; border-radius: 99px; padding: 0 5px; font-size: 0.6rem; }
   .panel-content { padding: 4px 10px calc(14px); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .panel-content.anim > * { animation: rise 0.38s cubic-bezier(0.2, 0.9, 0.3, 1) both; animation-delay: calc(var(--i, 0) * 30ms); }
   @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
@@ -561,6 +569,8 @@
   .pl-name { position: absolute; top: 105%; left: 50%; transform: translateX(-50%); font-size: 0.6rem; font-weight: 800; white-space: nowrap; text-shadow: 0 1px 3px #000; color: #e6ecff; }
   .pl-lock { position: absolute; inset: 0; display: none; place-items: center; font-size: 0.75rem; }
   .pl.locked .pl-ball { filter: grayscale(0.85) brightness(0.55); }
+  .pl-ball.img { box-shadow: 0 0 12px rgba(255, 255, 255, 0.18); border-radius: 50% !important; }
+  .pl.sel .pl-ball.img { box-shadow: 0 0 0 3px #fff, 0 0 18px rgba(255, 255, 255, 0.6); }
   .pl.locked .pl-lock { display: grid; }
   .pl.here::before { content: ''; position: absolute; inset: -30%; border-radius: 50%; border: 2px solid rgba(52, 211, 153, 0.9); animation: herePulse 1.6s ease-out infinite; }
   .pl.sel .pl-ball { box-shadow: inset -5px -5px 10px rgba(0, 0, 0, 0.55), 0 0 0 3px #fff, 0 0 18px rgba(255, 255, 255, 0.6); }
@@ -864,6 +874,25 @@
 
   /* магазин: вкладки и звуки */
   #shopTabs .seg-btn { padding: 8px; font-size: 0.76rem; }
+  /* разведка и космическая погода (вкладка «Задания») */
+  .scout-row .q-title small { font-size: 0.7rem; margin-left: 2px; }
+  .scout-pick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; flex-shrink: 0; animation: rise 0.35s ease both; }
+  .scout-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 4px 8px; border-radius: 14px; cursor: pointer; color: #fff; border: 1px solid rgba(125, 211, 252, 0.45); background: linear-gradient(160deg, rgba(14, 116, 144, 0.45), rgba(30, 27, 75, 0.7)); }
+  .scout-btn:active { transform: scale(0.95); }
+  .sb-ico { font-size: 1.35rem; line-height: 1.1; }
+  .sb-time { font-weight: 900; font-size: 0.74rem; }
+  .sb-loot { font-size: 0.56rem; color: #bae6fd; text-align: center; line-height: 1.2; }
+  .scout-note { font-size: 0.62rem; color: var(--text-dim); text-align: center; line-height: 1.35; padding: 0 6px; flex-shrink: 0; }
+  .weather-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; flex-shrink: 0; background: rgba(255, 255, 255, 0.04); border: 1px dashed rgba(148, 177, 255, 0.35); animation: rise 0.35s ease both; }
+  .weather-card.on { border-style: solid; border-color: rgba(253, 186, 116, 0.75); background: linear-gradient(135deg, rgba(234, 88, 12, 0.28), rgba(124, 58, 237, 0.22)); }
+  .wc-ico { font-size: 1.6rem; }
+  .wc-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .wc-info > b { font-size: 0.8rem; }
+  .wc-info > span { font-size: 0.66rem; color: var(--text-dim); line-height: 1.35; }
+  .weather-card.on .wc-info > span { color: #fde7c7; }
+  .q-claim.soft { background: rgba(255, 255, 255, 0.08); box-shadow: none; animation: none; border: 1px solid var(--stroke); }
+  .weather-pill.soon { background: rgba(6, 10, 24, 0.75); border-color: rgba(148, 177, 255, 0.4); color: #dbe4ff; box-shadow: none; }
+  .card .best-tag { font-size: 0.56rem; font-weight: 900; padding: 1px 6px; border-radius: 99px; background: linear-gradient(135deg, #f59e0b, #ec4899); color: #fff; }
   .shop-uni { font-size: 0.7rem; font-weight: 800; color: #fde68a; text-align: center; padding: 2px 0 4px; }
   .snd-play { position: relative; width: 50px; height: 50px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.07); font-size: 1.6rem; cursor: pointer; flex-shrink: 0; }
   .snd-play i { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: #2563eb; font-style: normal; font-size: 0.6rem; display: grid; place-items: center; box-shadow: 0 0 0 2px #0b1026; }
@@ -987,22 +1016,20 @@
         </div>
       </div>
       <div class="hud-right">
-        <span class="speed-badge" id="speedBadge" hidden>⏳ 100%</span>
         <span class="sync-dot" id="syncDot" title="Синхронизация"></span>
+        <button class="wallet-btn" id="walletBtn" type="button" title="Магазин: сундуки, образы, звуки" aria-label="Магазин">
+          <span class="wb-line" title="Кристаллы">💎<b id="rv-gems">0</b></span>
+          <span class="wb-line sapph" title="Сапфиры">🔷<b id="rv-sapphire">0</b></span>
+          <span class="wb-cart">🛒</span>
+        </button>
         <button class="round-btn" id="settingsBtn" type="button" title="Настройки" aria-label="Настройки">⚙️</button>
       </div>
     </div>
     <div class="resources-bar" id="resourcesBar"></div>
   </header>
-
-  <div class="side-col left">
-    <button class="fab map-btn" id="mapBtn" type="button"><span class="fab-ico" id="mapBtnIcon">🌍</span><span class="fab-lbl">Карта</span></button>
-    <button class="fab" id="rankPill" type="button"><span class="fab-ico">🏆</span><span class="fab-lbl" id="rankText">—</span></button>
-    <div class="fab ast" id="astPill"><span class="fab-ico">☄️</span><span class="fab-lbl" id="astText">—</span></div>
-  </div>
-  <div class="side-col right">
-    <button class="fab" id="questBtn" type="button"><span class="fab-ico">📜</span><span class="fab-lbl">Квесты</span><span class="q-badge" id="questBadge" hidden>0</span></button>
-    <button class="fab" id="shopBtn" type="button"><span class="fab-ico">🛒</span><span class="fab-lbl">Магазин</span></button>
+  <div class="buff-row" id="buffRow">
+    <span class="speed-badge" id="speedBadge" hidden>⏳ 100%</span>
+    <span class="weather-pill" id="weatherPill" hidden></span>
   </div>
 
   <section class="panel-sheet" id="panelSheet" aria-hidden="true">
@@ -1011,28 +1038,27 @@
       <div class="panel-title" id="panelTitle"></div>
       <button class="btn-icon" id="panelClose" type="button" aria-label="Закрыть">✕</button>
     </div>
+    <div class="panel-seg" id="panelSeg" hidden></div>
     <div class="panel-content" id="panelContent"></div>
   </section>
 
   <div class="dock" id="dock">
     <div class="era-card" id="eraCard">
       <div class="era-top">
-        <div style="min-width:0">
+        <div class="era-main">
           <div class="era-title" id="eraTitle">Эпоха 1</div>
-          <div class="era-next" id="nextEraTitle"></div>
+          <div class="era-progress"><div class="era-fill" id="eraFill"></div></div>
         </div>
         <button class="btn-evolve" id="evolveBtn" type="button">Эволюция</button>
       </div>
-      <div class="era-progress"><div class="era-fill" id="eraFill"></div></div>
       <div class="era-req" id="nextEraReq"></div>
     </div>
     <nav class="tabs" id="tabsBar">
       <button class="tab-btn" data-tab="build" type="button"><span class="tab-ico">🏗️</span><span class="tab-lbl">Постройки</span></button>
       <button class="tab-btn" data-tab="dev" type="button"><span class="tab-ico">🌀</span><span class="tab-lbl">Развитие</span><i class="tab-dot" id="dotDev" hidden></i></button>
-      <button class="tab-btn" data-tab="chat" type="button"><span class="tab-ico">💬</span><span class="tab-lbl">Чат</span><i class="tab-dot num" id="dotChat" hidden></i></button>
-      <button class="tab-btn" data-tab="top" type="button"><span class="tab-ico">🏆</span><span class="tab-lbl">Топ</span></button>
-      <button class="tab-btn" data-tab="social" type="button"><span class="tab-ico">👥</span><span class="tab-lbl">Друзья</span></button>
-      <button class="tab-btn" data-tab="shop" type="button"><span class="tab-ico">🎩</span><span class="tab-lbl">Образ</span></button>
+      <button class="tab-btn tab-map" data-tab="map" id="navMap" type="button"><span class="map-orb"><span id="mapBtnIcon">🌍</span></span><span class="tab-lbl">Космос</span></button>
+      <button class="tab-btn" data-tab="quests" type="button"><span class="tab-ico">🎯</span><span class="tab-lbl">Задания</span><i class="tab-dot num" id="questBadge" hidden></i></button>
+      <button class="tab-btn" data-tab="players" type="button"><span class="tab-ico">👥</span><span class="tab-lbl">Игроки</span><i class="tab-dot num" id="dotChat" hidden></i></button>
     </nav>
   </div>
 </main>
@@ -1114,18 +1140,6 @@
   </div>
 </div>
 
-<!-- ===== Квесты ===== -->
-<div class="overlay" id="questsOverlay">
-  <div class="sheet quests-sheet">
-    <div class="q-head">
-      <div><h2>📜 Квесты</h2><div class="q-sub">Выполняйте задания — получайте сапфиры</div></div>
-      <div class="q-wallet" id="qWallet" title="Сапфиры">🔷 <b id="qSapph">0</b></div>
-      <button class="btn-icon" id="questsClose" type="button">✕</button>
-    </div>
-    <div class="q-body" id="questsBody"></div>
-  </div>
-</div>
-
 <!-- ===== Награда за вход (7 дней) ===== -->
 <div class="overlay" id="loginRewardOverlay">
   <div class="sheet lr-sheet">
@@ -1148,29 +1162,6 @@
     <div class="wk-list" id="wkList"></div>
     <button class="btn-main" id="wkClaim" type="button">Забрать</button>
     <div class="nick-msg" id="wkMsg"></div>
-  </div>
-</div>
-
-<!-- ===== Магазин: сундуки за сапфиры ===== -->
-<div class="overlay" id="shopOverlay">
-  <div class="sheet shop-sheet">
-    <div class="q-head">
-      <div><h2>🛒 Магазин</h2><div class="q-sub">Сундуки за сапфиры</div></div>
-      <div class="q-wallet" id="shopWallet" title="Сапфиры">🔷 <b id="shopSapph">0</b></div>
-      <button class="btn-icon" id="shopClose" type="button">✕</button>
-    </div>
-    <div class="shop-boost" id="shopBoost" hidden></div>
-    <div class="seg" id="shopTabs">
-      <button class="seg-btn active" data-id="chests" type="button">🧰 Сундуки</button>
-      <button class="seg-btn" data-id="sounds" type="button">🔊 Звуки тапа</button>
-    </div>
-    <div class="chest-list" id="chestList"></div>
-    <div class="chest-list" id="soundList" hidden></div>
-    <div class="chest-note" id="chestNote"></div>
-    <div class="sheet-stack">
-      <button class="btn-soft" id="shopQuests" type="button">📜 Где взять сапфиры? — Квесты</button>
-      <button class="btn-soft" id="shopCode" type="button">🎁 Ввести промокод</button>
-    </div>
   </div>
 </div>
 
@@ -1264,6 +1255,7 @@
 
 <script src="js/data.js"></script>
 <script src="js/sound.js"></script>
+<script src="js/planets.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

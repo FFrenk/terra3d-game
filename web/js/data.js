@@ -2,7 +2,7 @@
 // Числа баланса подобраны симуляцией (см. tools/ в истории разработки).
 'use strict';
 
-const GAME_VERSION = 8; // формат сохранения (5 — престиж у каждой планеты, 6 — Венера и Меркурий, 7 — измерения CS2 и Майнкрафт, 8 — звёзды, вход, финал)
+const GAME_VERSION = 9; // формат сохранения (5 — престиж у каждой планеты, 6 — Венера и Меркурий, 7 — измерения CS2 и Майнкрафт, 8 — звёзды, вход, финал, 9 — разведка)
 
 const RES = {
   // Земля
@@ -636,6 +636,33 @@ const STAR_BONUS = [
   { id: 'sapph',  w: 4,  icon: '🔷', name: 'Сапфировая пыль',    desc: '+1 сапфир' }
 ];
 
+// ===== Разведка (обновление «Новый космос») =====
+// Корабль-разведчик улетает от текущей планеты и возвращается с добычей: ресурсы этой планеты (доход построек
+// за время полёта × share, без временных бонусов), кристаллы и иногда сапфир. Добыча решается при запуске.
+// Слотов 2, третий открывается после SCOUT_SLOT3_PRESTIGE престижей (всего, во всех измерениях).
+const SCOUT_SLOTS = 2, SCOUT_SLOT3_PRESTIGE = 25;
+const SCOUT_MISSIONS = [
+  { id: 'm15',  icon: '🛰️', name: 'Ближняя разведка',     min: 15,  share: 0.6,  gems: [1, 2],   sapph: 0 },
+  { id: 'm60',  icon: '🚀', name: 'Рейс к астероидам',    min: 60,  share: 0.6,  gems: [3, 5],   sapph: 0.1 },
+  { id: 'm240', icon: '🛸', name: 'Глубокий космос',      min: 240, share: 0.45, gems: [8, 14],  sapph: 0.25 },
+  { id: 'm480', icon: '🌌', name: 'К далёкой туманности', min: 480, share: 0.4,  gems: [15, 25], sapph: 0.5 }
+];
+
+// ===== Космическая погода =====
+// Общее для всех игроков событие: каждые 2 часа, в чётные часы по Москве, на 20 минут. Какое — решает номер
+// двухчасового окна (у всех одинаково). Действует только в игре: офлайн-доход и сундуки считаются без него.
+// Такая же формула — в telegram/post.mjs (пост в 18:07 сообщает, что идёт в игре прямо сейчас).
+const WEATHER_EVERY_MIN = 120, WEATHER_LEN_MIN = 20, WEATHER_OFFSET_MIN = 60;   // 01:00 UTC = 04:00 МСК
+const WEATHER = [
+  { id: 'flare',    icon: '☀️', name: 'Солнечная вспышка', desc: 'Доход построек ×2',                     prod: 2 },
+  { id: 'parade',   icon: '🪐', name: 'Парад планет',      desc: 'Тапы ×3',                               click: 3 },
+  { id: 'meteor',   icon: '☄️', name: 'Метеоритный дождь', desc: 'Астероиды в 4 раза чаще, кристаллы за них ×2', ast: 4, gems: 2 },
+  { id: 'starfall', icon: '🌠', name: 'Звездопад',         desc: 'Падающие звёзды в 5 раз чаще',          stars: 5 }
+];
+function weatherSlot(t) { return Math.floor((t / 60000 - WEATHER_OFFSET_MIN) / WEATHER_EVERY_MIN); }
+function weatherOf(slot) { let h = (slot + 0x9e3779b9) | 0; h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h = (h ^ (h >>> 16)) >>> 0; return WEATHER[h % WEATHER.length]; }
+function weatherSlotStart(slot) { return (slot * WEATHER_EVERY_MIN + WEATHER_OFFSET_MIN) * 60000; }
+
 // ===== Награда за вход: 7 дней подряд (пропустили день — снова с первого) =====
 // gems умножаются на число открытых измерений; chest — бесплатный сундук (средний) текущего измерения
 const LOGIN_REWARDS = [
@@ -733,7 +760,8 @@ const DAILY_QUESTS = [
   { id: 'd_build2',  icon: '🏙️', text: 'Постройте {n} зданий',           stat: 'built',     n: 120, reward: 2 },
   { id: 'd_star',    icon: '🌠', text: 'Поймайте {n} падающие звезды',    stat: 'stars',     n: 2,   reward: 2 },
   { id: 'd_chat',    icon: '💬', text: 'Напишите сообщение в чат',        stat: 'chatMsgs',  n: 1,   reward: 1, need: 'online' },
-  { id: 'd_chest',   icon: '🧰', text: 'Откройте сундук',                 stat: 'chests',    n: 1,   reward: 1, need: 'sapphires' }
+  { id: 'd_chest',   icon: '🧰', text: 'Откройте сундук',                 stat: 'chests',    n: 1,   reward: 1, need: 'sapphires' },
+  { id: 'd_scout',   icon: '🛰️', text: 'Завершите {n} полёта разведки',   stat: 'scouts',    n: 2,   reward: 1 }
 ];
 const DAILY_COUNT = 3;
 const DAILY_BONUS = 2;     // за все задания дня
@@ -802,8 +830,13 @@ const ACHIEVEMENTS = [
   { id: 'a_streak7', icon: '📅', name: 'Неделя в космосе',     desc: 'Заходите в игру 7 дней подряд',     kind: 'stat', key: 'streak',    goal: 7,      reward: 5 },
   { id: 'a_chat10',  icon: '💬', name: 'Голос галактики',      desc: 'Напишите 10 сообщений в чат',       kind: 'stat', key: 'chatMsgs',  goal: 10,     reward: 2 },
   { id: 'a_week',    icon: '🏆', name: 'Чемпион недели',       desc: 'Получите награду недели за топ',    kind: 'stat', key: 'weekly',    goal: 1,      reward: 3 },
-  { id: 'a_legend',  icon: '♾️', name: 'Легенда всех измерений', desc: 'Пройдите все этапы на всех 15 планетах', kind: 'legend',            goal: 15,     reward: 30 }
+  { id: 'a_legend',  icon: '♾️', name: 'Легенда всех измерений', desc: 'Пройдите все этапы на всех 15 планетах', kind: 'legend',            goal: 15,     reward: 30 },
+  // обновление «Новый космос»: разведка и космическая погода
+  { id: 'a_scout1',  icon: '🛰️', name: 'Первый разведчик',     desc: 'Верните корабль из разведки',        kind: 'stat', key: 'scouts',    goal: 1,      reward: 1 },
+  { id: 'a_scout25', icon: '🚀', name: 'Капитан флотилии',     desc: 'Завершите 25 полётов разведки',      kind: 'stat', key: 'scouts',    goal: 25,     reward: 4 },
+  { id: 'a_scout150',icon: '🛸', name: 'Адмирал дальнего космоса', desc: 'Завершите 150 полётов разведки', kind: 'stat', key: 'scouts',    goal: 150,    reward: 10 },
+  { id: 'a_weather', icon: '🌦️', name: 'Космический синоптик', desc: 'Застаньте в игре 10 событий космической погоды', kind: 'stat', key: 'weather', goal: 10, reward: 4 }
 ];
 
 // Для Node (симуляция баланса и тесты)
-if (typeof module !== 'undefined') module.exports = { STAR, STAR_BONUS, LOGIN_REWARDS, WEEKLY_PLAYER_REWARDS, WEEKLY_ALLY_REWARDS, GAME_VERSION, RES, PLANETS, PLANET_ORDER, UNIVERSES, UNIVERSE_ORDER, UNIVERSE_BONUS, uniOf, NEW_PLANETS, GLOBAL_PERKS, COSMETICS, PRESTIGE, prestigeGoals, prestigeGems, CHESTS, BUY_MODES, BUILD_GROWTH, DAILY_QUESTS, DAILY_COUNT, DAILY_BONUS, ACHIEVEMENTS, ALLY_LEVEL_BONUS, ALLY_LEVEL_MAX, ALLY_GEM_POWER, ALLY_LEVEL_STEP, allyLevel, allyLevelAt };
+if (typeof module !== 'undefined') module.exports = { SCOUT_SLOTS, SCOUT_SLOT3_PRESTIGE, SCOUT_MISSIONS, WEATHER, WEATHER_EVERY_MIN, WEATHER_LEN_MIN, WEATHER_OFFSET_MIN, weatherSlot, weatherOf, weatherSlotStart, STAR, STAR_BONUS, LOGIN_REWARDS, WEEKLY_PLAYER_REWARDS, WEEKLY_ALLY_REWARDS, GAME_VERSION, RES, PLANETS, PLANET_ORDER, UNIVERSES, UNIVERSE_ORDER, UNIVERSE_BONUS, uniOf, NEW_PLANETS, GLOBAL_PERKS, COSMETICS, PRESTIGE, prestigeGoals, prestigeGems, CHESTS, BUY_MODES, BUILD_GROWTH, DAILY_QUESTS, DAILY_COUNT, DAILY_BONUS, ACHIEVEMENTS, ALLY_LEVEL_BONUS, ALLY_LEVEL_MAX, ALLY_GEM_POWER, ALLY_LEVEL_STEP, allyLevel, allyLevelAt };

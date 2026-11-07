@@ -15,7 +15,7 @@ API="${API%/}"
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/js"
-cp "$ROOT/web/js/data.js" "$ROOT/web/js/sound.js" "$ROOT/web/js/game.js" "$T/p/js/"
+cp "$ROOT/web/js/data.js" "$ROOT/web/js/sound.js" "$ROOT/web/js/planets.js" "$ROOT/web/js/game.js" "$T/p/js/"
 cp "$ROOT/web/icon-192.png" "$ROOT/web/privacy.html" "$ROOT/web/terms.html" "$T/p/"
 cat > "$T/p/config.js" <<CFG
 // Сборка для Twitch (server/twitch/build.sh): вход через аккаунт Twitch, сервер игры:

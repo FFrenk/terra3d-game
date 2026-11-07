@@ -11,7 +11,10 @@
 //   TERRA_API — адрес игры (сайт и сервер), POST_KIND — auto | release | week | alliances | hall | tip | fact | lore | poll
 //   DRY_RUN=true — только показать пост, ничего не отправлять; POST_DATE — «сегодня» для проверки расписания
 import { readFileSync, appendFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { TIPS, FACTS, LORE, POLLS } from './content.mjs';
+// расписание космической погоды — то же, что в игре (web/js/data.js)
+const GAME = createRequire(import.meta.url)('../web/js/data.js');
 
 const env = process.env;
 const SITE = String(env.TERRA_API || '').trim().replace(/\/+$/, '');
@@ -37,7 +40,19 @@ const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;'
 const num = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ');
 const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
 const medal = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
-const footer = () => SITE ? `\n\n🌍 <a href="${SITE}">Играть в браузере</a> · 📱 <a href="${APK}">APK для Android</a>` : '';
+// Космическая погода в игре: пост выходит в 18:07 — как раз во время события 18:00–18:20 по Москве
+function weatherLine() {
+  try {
+    const slot = GAME.weatherSlot(NOW), start = GAME.weatherSlotStart(slot), end = start + GAME.WEATHER_LEN_MIN * 60000;
+    if (NOW >= start && NOW < end) {
+      const ev = GAME.weatherOf(slot), left = Math.ceil((end - NOW) / 60000);
+      return `\n\n🌦️ <b>Прямо сейчас в игре:</b> ${ev.icon} ${esc(ev.name)} — ${esc(ev.desc.toLowerCase())}. Ещё ${left} ${plural(left, 'минута', 'минуты', 'минут')}!`;
+    }
+    const ns = slot + 1, ev = GAME.weatherOf(ns), at = new Date(GAME.weatherSlotStart(ns) + MSK);
+    return `\n\n🌦️ Космическая погода в ${String(at.getUTCHours()).padStart(2, '0')}:00 МСК: ${ev.icon} ${esc(ev.name)} — ${esc(ev.desc.toLowerCase())}.`;
+  } catch (e) { return ''; }
+}
+const footer = () => weatherLine() + (SITE ? `\n\n🌍 <a href="${SITE}">Играть в браузере</a> · 📱 <a href="${APK}">APK для Android</a>` : '');
 
 async function getJson(url, headers = {}) {
   const ctrl = new AbortController();
@@ -107,7 +122,7 @@ async function alliancesPost() {
 
 ${rows.map((a, i) => `${medal(i)} ${esc(a.emblem)} ${esc(a.name)}${a.level ? ` (ур. ${a.level})` : ''} — ⚡ ${num(power(a))} · 👥 ${a.members}`).join('\n')}
 
-Всего альянсов: ${num(d.total)}. Топ-3 альянса недели получают сапфиры — каждому участнику. Вступить можно во вкладке «Друзья» → «Альянс».${footer()}` };
+Всего альянсов: ${num(d.total)}. Топ-3 альянса недели получают сапфиры — каждому участнику. Вступить можно во вкладке «Игроки» → «Альянс».${footer()}` };
 }
 
 // ---------- выбор поста ----------
