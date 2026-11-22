@@ -182,7 +182,7 @@ Terra 3D — космический кликер для Android и браузе�
 
 ## Как установить
 
-1. Скачайте [terra3d.apk](https://78-24-221-158.sslip.io/download/terra3d.apk) на телефон (запасная ссылка — [GitHub](https://github.com/Frenk1997/terra3d-game/releases/latest/download/terra3d.apk)).
+1. Скачайте [terra3d.apk](https://78-24-221-158.sslip.io/download/terra3d.apk) на телефон (запасная ссылка — [GitHub](https://github.com/FFrenk/terra3d-game/releases/latest/download/terra3d.apk)).
 2. Откройте файл и разрешите установку из этого источника → **Установить**.
 3. Если Play Защита предупредит о приложении не из Google Play: **Подробнее → Всё равно установить**.
 
