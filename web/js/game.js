@@ -427,7 +427,9 @@ function applyBodyBg() {
   const b = document.body, bg = PL(cur()).defaultBg;
   for (const c of [...b.classList]) if (c.startsWith('bg-') && c !== bg) b.classList.remove(c);
   b.classList.add(bg);
-  $('viewport').dataset.bg = state.look[cur()].bg || '';
+  const sky = $('viewport');
+  sky.dataset.bg = state.look[cur()].bg || '';
+  sky.dataset.motion = prefs.lowfx ? 'still' : 'full';
 }
 
 // ============================================================
@@ -489,7 +491,7 @@ function pickNewest(a, b) {
   }
   return a || b || null;
 }
-// Сервер не принял сохранение: в облаке прогресс дальше (играли на другом устройстве) — берём облачное
+// При конфликте синхронизации облачное сохранение уже обновилось.
 function adoptCloud(save) {
   applySave(save);
   state.lastSave = Date.now();
@@ -497,7 +499,8 @@ function adoptCloud(save) {
   onPlanetChanged();
   saveLocal();
   setSync('ok');
-  showToast('☁️ На другом устройстве прогресс дальше — загрузили его', 4500);
+  showToast(save ? '☁️ Сохранение обновилось на другом устройстве. Загрузили облачную версию.'
+    : '☁️ Прогресс сброшен на другом устройстве.', 4500);
 }
 function setSync(kind) {
   const d = $('syncDot');
@@ -544,7 +547,7 @@ async function syncNow(keepalive = false) {
   } catch (e) {
     if (e.status === 401) { syncing = false; forceLogout('Сессия истекла. Войдите снова.'); return; }
     if (e.status === 404 && e.message === 'no_profile') { syncing = false; logout({ ask: false, skipSync: true, message: 'Аккаунт не найден. Войдите снова.' }); return; }
-    if (e.status === 409 && e.message === 'stale_save' && e.data && e.data.save) { syncing = false; adoptCloud(e.data.save); return; }
+    if (e.status === 409 && e.message === 'stale_save' && e.data && 'save' in e.data) { syncing = false; adoptCloud(e.data.save); return; }
     if (e.status === 409 && e.message === 'client_outdated') {
       clientOutdated = true;
       if (IS_TWITCH) { showToast('Вышла новая версия игры — на Twitch она появится чуть позже', 6000); setSync('off'); return; }
@@ -1696,7 +1699,9 @@ function openDonate() {
       renderAllianceSheet(r.alliance);
     } catch (e) {
       $('donGo').disabled = false; Sound.error();
-      msg(e.message === 'not_enough_gems' ? 'Сервер видит меньше кристаллов — подождите пару секунд и попробуйте снова' : errText(ALLY_ERR, e), true);
+      const note = { not_enough_gems: 'Сервер видит меньше кристаллов. Подождите пару секунд и попробуйте снова.',
+        donation_conflict: 'Баланс или состав альянса обновился. Проверьте данные и попробуйте снова.' };
+      msg(note[e.message] || errText(ALLY_ERR, e), true);
     }
   };
   draw();
@@ -1974,7 +1979,7 @@ function renderChatList() {
     prevNick = m.nickname; prevAt = m.at;
     return `<div class="msg ${mine ? 'mine' : ''} ${cont ? 'cont' : ''} ${m.sys ? 'sys' : ''}" data-mid="${m.id}">
       ${mine || cont ? '' : `<span class="avatar sm" style="${avatarStyle(m.nickname)}" data-nick="${esc(m.nickname)}">${esc(initialOf(m.nickname))}</span>`}
-      <div class="bubble">${mine || cont ? '' : `<div class="m-nick" data-nick="${esc(m.nickname)}"><span data-player-text>${esc(m.nickname)}</span>${m.admin ? ' <i class="adm">🛡️ админ</i>' : ''}${m.ally ? ` <i class="m-ally">${m.ally}</i>` : ''}</div>`}
+      <div class="bubble">${mine || cont ? '' : `<div class="m-nick" data-nick="${esc(m.nickname)}"><span data-player-text>${esc(m.nickname)}</span>${m.admin ? ' <i class="adm">🛡️ админ</i>' : ''}${m.ally ? ` <i class="m-ally">${esc(m.ally)}</i>` : ''}</div>`}
         <div class="m-text" data-player-text>${esc(m.text)}</div><div class="m-time">${chatTime(m.at)}${isAdmin && !mine ? ` <button class="m-del" data-action="chatdel" data-id="${m.id}" type="button" aria-label="Удалить сообщение">🗑</button> <button class="m-del" data-action="chatmute" data-id="${esc(m.nickname)}" type="button" aria-label="Ограничить доступ к чату">🔇</button>` : ''}</div></div>
     </div>`;
   }).join('') : `<div class="empty"><div class="empty-ico">💬</div><div class="empty-text">${ui.chatTab === 'dm' ? 'Здесь пока пусто — напишите первым!' : 'Сообщений пока нет — начните разговор!'}</div></div>`;
@@ -2282,7 +2287,7 @@ function renderSettings() {
   $('setSfxVol').oninput = (e) => Sound.setSfxVolume(e.target.value / 100);
   $('setSfxVol').onchange = () => Sound.coin();
   $('setVibe').onclick = () => { prefs.vibrate = !prefs.vibrate; savePrefs(); vibrate(25); renderSettings(); };
-  $('setLowfx').onclick = () => { prefs.lowfx = !prefs.lowfx; savePrefs(); resizeCanvas(); renderSettings(); };
+  $('setLowfx').onclick = () => { prefs.lowfx = !prefs.lowfx; savePrefs(); applyBodyBg(); resizeCanvas(); renderSettings(); };
   $('setGfx').onclick = () => { if (!PlanetGfx.available()) { Sound.error(); return; } prefs.gfx = prefs.gfx === false; savePrefs(); renderSettings(); };
   $('setNumShort').onclick = () => { prefs.sci = false; savePrefs(); renderSettings(); refreshUIFull(); };
   $('setNumSci').onclick = () => { prefs.sci = true; savePrefs(); renderSettings(); refreshUIFull(); };
@@ -3095,6 +3100,33 @@ function drawPlanetFx(pid, era, R, now, LK) {
   }
 }
 
+// Шлейфы привязаны к координатам поверхности и скрываются при уходе за горизонт.
+const PLUMES = {
+  earth: { sites: [[-0.78, -0.20], [0.57, 0.19], [2.05, -0.47]], color: '196,184,177', speed: 5600 },
+  mars: { sites: [[-0.42, 0.12], [1.91, -0.24]], color: '235,154,103', speed: 4600 }
+};
+function drawPlumes(pid, era, R, now) {
+  const plume = PLUMES[pid];
+  if (!plume || era > (pid === 'earth' ? 1 : 3)) return;
+  for (let i = 0; i < plume.sites.length; i++) {
+    const [lon, lat] = plume.sites[i];
+    const point = projectBlob({ lon, lat }, R);
+    if (!point) continue;
+    for (let j = 0; j < 3; j++) {
+      const age = (now / plume.speed + (i * 0.43 + j * 0.26)) % 1;
+      const x = point.px + R * (0.08 * age + 0.025 * Math.sin(age * 5 + i));
+      const y = point.py - R * 0.16 * age;
+      const radius = R * (0.015 + age * 0.067);
+      const alpha = Math.sin(age * Math.PI) * point.cos * (pid === 'earth' ? 0.19 : 0.23);
+      const haze = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      haze.addColorStop(0, `rgba(${plume.color},${alpha})`);
+      haze.addColorStop(1, `rgba(${plume.color},0)`);
+      ctx.fillStyle = haze;
+      ctx.beginPath(); ctx.ellipse(x, y, radius, radius * 0.72, -0.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 // Кадр: ошибка рисования (например, у новой планеты) не должна ломать игру — сбрасываем холст и рисуем дальше.
 let renderErrAt = -1e9;
 function renderFrame(now) {
@@ -3105,6 +3137,7 @@ function renderFrame(now) {
     canvas.width = canvas.width;   // незакрытые save()/clip() остались бы и на следующих кадрах
   }
 }
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function drawScene(now) {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
   lastFrameTime = now;
@@ -3115,15 +3148,20 @@ function drawScene(now) {
   ctx.clearRect(0, 0, cw, ch);
   if (shake > 0.2) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= Math.pow(0.88, f); } else shake = 0;
 
-  // звёзды
+  const pid = cur();
+  const still = prefs.lowfx || reducedMotion.matches;
+  if (!still && cw > 0 && ch > 0) SkyFx.draw(ctx, state.look[pid].bg, cw, ch, now);
+
+  // звёзды перед дальним фоном
+  const skyTime = still ? 0 : now;
   stars.forEach(st => {
-    const x = ((st.x * cw + (now / 1000) * st.z * 5) % cw + cw) % cw;
-    const a = st.a * (0.6 + 0.4 * Math.sin(now / 700 + st.tw));
+    const x = (st.x * cw + skyTime / 1000 * st.z * 4) % cw;
+    const a = st.a * (0.66 + 0.28 * Math.sin(skyTime / 1150 + st.tw));
     ctx.fillStyle = `rgba(255,255,255,${a})`;
     ctx.fillRect(x, st.y * ch, st.s * st.z + 0.3, st.s * st.z + 0.3);
   });
-  if (!shoot && Math.random() < 0.0025 * f) shoot = { x: Math.random() * cw * 0.7, y: Math.random() * ch * 0.35, life: 1 };
-  if (shoot) {
+  if (!still && !shoot && Math.random() < 0.0025 * f) shoot = { x: Math.random() * cw * 0.7, y: Math.random() * ch * 0.35, life: 1 };
+  if (!still && shoot) {
     const g = ctx.createLinearGradient(shoot.x, shoot.y, shoot.x - 46, shoot.y - 22);
     g.addColorStop(0, `rgba(255,255,255,${shoot.life})`); g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.strokeStyle = g; ctx.lineWidth = 1.5;
@@ -3136,7 +3174,7 @@ function drawScene(now) {
   const k = Math.min(1, 0.16 * f);
   planetRadius += (layout.tr - planetRadius) * k; cx += (layout.tx - cx) * k; cy += (layout.ty - cy) * k;
 
-  const pid = cur(), era = ps(pid).era;
+  const era = ps(pid).era;
   const speed = speedMult();
   rotAngle = (rotAngle + 0.005 * speed * f) % (Math.PI * 2);
   cloudAngle = (cloudAngle + 0.008 * speed * f) % (Math.PI * 2);
@@ -3227,10 +3265,13 @@ function drawScene(now) {
 
   // шар планеты: объёмный (WebGL, planets.js) или, если видеокарта недоступна, — по-старому
   const LK = PL(pid).look;
-  const gfx = prefs.gfx !== false && PlanetGfx.draw(ctx, pid, era, cx, cy, R, { dpr: dprNow, low: prefs.lowfx, rot: rotAngle, cloudRot: cloudAngle, now });
+  const gfx = prefs.gfx !== false && PlanetGfx.draw(ctx, pid, era, cx, cy, R, { dpr: dprNow, low: prefs.lowfx, rot: rotAngle, cloudRot: cloudAngle, now, still });
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  if (gfx) drawPlanetFx(pid, era, R, now, LK);
+  if (gfx) {
+    drawPlanetFx(pid, era, R, now, LK);
+    if (!still) drawPlumes(pid, era, R, now);
+  }
   else {
     if (pid === 'earth') drawEarth(R, era, now);
     else if (pid === 'mars') drawMars(R, era, now);
@@ -5000,7 +5041,7 @@ function cosmeticsHtml() {
         const equipped = item.type === 'hat' ? look.hat === item.id : look.bg === item.id;
         const lockedPlanet = !!itemLock(item);
         const preview = item.type === 'bg'
-          ? `<div class="icon-tile swatch" style="background:${item.swatch}"><span>${item.icon}</span></div>`
+          ? `<div class="icon-tile swatch" data-bg="${item.id}" style="--swatch:${item.swatch}"><span>${item.icon}</span></div>`
           : `<div class="icon-tile t-shop">${GameIcons.html(item.icon, item.id)}</div>`;
         const badge = item.legend ? `<span class="planet-badge legend">♾️ финал</span>` : item.code ? `<span class="planet-badge code">🎁 эксклюзив</span>` : item.chest ? `<span class="planet-badge chest">🧰 ${item.uni ? UNIVERSES[item.uni].short : 'редкий'}</span>` : item.planet ? `<span class="planet-badge">${PL(item.planet).icon} ${PL(item.planet).name}</span>` : item.uni ? `<span class="planet-badge">${UNIVERSES[item.uni].icon} ${UNIVERSES[item.uni].short}</span>` : '';
         let btn;

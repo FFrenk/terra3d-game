@@ -11,15 +11,17 @@ CREATE TABLE IF NOT EXISTS players (
   save             TEXT,                       -- JSON прогресса
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
-  score_updated_at INTEGER NOT NULL DEFAULT 0  -- когда набран текущий счёт (при равенстве выше тот, кто раньше)
+  score_updated_at INTEGER NOT NULL DEFAULT 0, -- когда набран текущий счёт (при равенстве выше тот, кто раньше)
+  sync_nonce       TEXT NOT NULL DEFAULT ''   -- идентификатор принятой транзакции сохранения
 );
 CREATE INDEX IF NOT EXISTS idx_players_rank ON players (score DESC, score_updated_at ASC);
 
--- Незавершённые входы через Google (живут 10 минут)
+-- Незавершённые входы через Google и Яндекс (живут 10 минут)
 CREATE TABLE IF NOT EXISTS logins (
   state      TEXT PRIMARY KEY,
   challenge  TEXT NOT NULL,       -- SHA-256 от секрета, который знает только игра, начавшая вход
   app        INTEGER NOT NULL DEFAULT 0,
+  provider   TEXT NOT NULL DEFAULT 'google',
   code       TEXT,                -- одноразовый код после ответа Google
   sub        TEXT,
   created_at INTEGER NOT NULL

@@ -80,7 +80,7 @@ else
   printf '\nwindow.TERRA_SITE_VERSION = %s;\n' "'${SITE_VERSION}'" >> public/config.js
   sed -i.bak -E "s#(src=\"(config|js/[a-z]+)\.js)\"#\1?v=${SITE_VERSION}\"#g" public/index.html && rm -f public/index.html.bak
 fi
-printf '/*\n  Cache-Control: no-cache\n' > public/_headers
+printf '/*\n  Cache-Control: no-cache\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Frame-Options: DENY\n' > public/_headers
 echo "Версия сайта: ${SITE_VERSION}"
 
 echo "== 4/4 Выкладка"

@@ -37,6 +37,64 @@
 * { font-family: Manrope, 'Segoe UI', sans-serif; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
+/* Дальний фон и звёзды холста движутся с разной скоростью. */
+.space-viewport { --sky-art: url('art/skies/deep.webp'); --sky-opacity: 0.86; }
+body[data-planet='mars'] #viewport[data-bg=''] { --sky-filter: sepia(0.48) hue-rotate(-34deg); }
+body[data-planet='venus'] #viewport[data-bg=''] { --sky-filter: sepia(0.7); }
+body[data-planet='jupiter'] #viewport[data-bg=''] { --sky-filter: hue-rotate(32deg); }
+body[data-planet='mercury'] #viewport[data-bg=''] { --sky-filter: saturate(0.35) brightness(0.7); }
+#viewport::before, #viewport::after {
+  content: ''; position: absolute; pointer-events: none;
+}
+#viewport::before {
+  inset: -3%; background: var(--sky-art) var(--sky-position, center) / cover no-repeat;
+  opacity: var(--sky-opacity, 1); filter: var(--sky-filter, none);
+  animation: sky-drift 65s ease-in-out infinite alternate;
+}
+#viewport::after {
+  inset: 0; background: radial-gradient(ellipse at center, #050a1400 35%, #050a1460 100%);
+}
+@keyframes sky-drift { to { transform: translate3d(1.5%, -1.2%, 0) scale(1.035); } }
+#viewport[data-motion='still']::before { animation: none; }
+#viewport[data-bg]:not([data-bg='']) { --sky-opacity: 1; }
+[data-bg='bg-nebula'], [data-bg='bg-rainbow'] { --sky-art: url('art/skies/nebula.webp'); }
+[data-bg='bg-deep'] { --sky-art: url('art/skies/deep.webp'); --sky-filter: brightness(0.75); }
+[data-bg='bg-emerald'], [data-bg='bg-aurora'] { --sky-art: url('art/skies/aurora.webp'); }
+[data-bg='bg-emerald'] { --sky-filter: hue-rotate(-24deg) saturate(1.4); }
+[data-bg='bg-supernova'] { --sky-art: url('art/skies/supernova.webp'); }
+[data-bg='bg-cyber'], [data-bg='bg-admin'] { --sky-art: url('art/skies/station.webp'); --sky-position: 35% center; }
+[data-bg='bg-admin'] { --sky-filter: hue-rotate(135deg) saturate(1.4); }
+[data-bg='bg-mars-sunset'], [data-bg='bg-sandstorm'] { --sky-art: url('art/skies/mars.webp'); --sky-position: center bottom; }
+[data-bg='bg-sandstorm'] { --sky-filter: sepia(0.45) hue-rotate(12deg) brightness(1.14); }
+[data-bg='bg-dawn'] { --sky-art: url('art/skies/dawn.webp'); --sky-position: center bottom; }
+[data-bg='bg-corona'], [data-bg='bg-gold-skin'] { --sky-art: url('art/skies/corona.webp'); --sky-position: center bottom; }
+[data-bg='bg-gold-skin'] { --sky-filter: sepia(0.5) saturate(1.3) hue-rotate(12deg); }
+[data-bg='bg-multiverse'], [data-bg='bg-galaxy'], [data-bg='bg-founder'], [data-bg='bg-community'] { --sky-art: url('art/skies/galaxy.webp'); }
+[data-bg='bg-multiverse'] { --sky-filter: hue-rotate(27deg) saturate(1.7); }
+[data-bg='bg-founder'] { --sky-filter: sepia(0.66) saturate(1.35); }
+[data-bg='bg-community'] { --sky-filter: hue-rotate(46deg); }
+[data-bg='bg-blackhole'], [data-bg='bg-void'] { --sky-art: url('art/skies/blackhole.webp'); --sky-position: 38% center; }
+[data-bg='bg-void'] { --sky-filter: hue-rotate(242deg) brightness(0.70); }
+[data-bg='bg-rainbow'] { --sky-filter: hue-rotate(-27deg) saturate(1.65); }
+[data-bg='bg-arena'], [data-bg='bg-neon'] { --sky-art: url('art/skies/arena.webp'); }
+[data-bg='bg-neon'] { --sky-filter: hue-rotate(66deg) saturate(1.8); }
+[data-bg='bg-pixel-sky'], [data-bg='bg-crimson'], [data-bg='bg-blocks'] { --sky-art: url('art/skies/voxel.webp'); --sky-position: center bottom; }
+[data-bg='bg-crimson'] { --sky-filter: hue-rotate(-27deg) saturate(1.65) brightness(0.76); }
+[data-bg='bg-blocks'] { --sky-filter: hue-rotate(65deg); }
+.icon-tile.swatch[data-bg] {
+  position: relative; isolation: isolate; overflow: hidden; background: var(--swatch);
+}
+.icon-tile.swatch[data-bg]::before {
+  content: ''; position: absolute; z-index: -1; inset: 0;
+  background: var(--sky-art, none) var(--sky-position, center) / cover no-repeat; filter: var(--sky-filter, none);
+}
+@media (max-width: 700px) {
+  #viewport::before { background-size: 124% 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #viewport::before { animation: none; }
+}
+
 .game-icon {
   display: inline-block;
   width: var(--icon-size, 1.18em);

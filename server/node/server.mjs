@@ -8,7 +8,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import {
   readFileSync, existsSync, statSync, createReadStream, createWriteStream,
-  mkdirSync, readdirSync, unlinkSync, renameSync, openSync, readSync, closeSync
+  mkdirSync, readdirSync, unlinkSync, renameSync, openSync, readSync, closeSync, realpathSync
 } from 'node:fs';
 import { join, dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ import { pipeline } from 'node:stream/promises';
 import { makeD1 } from './d1.mjs';
 
 const APP = dirname(dirname(fileURLToPath(import.meta.url)));   // папка с worker.js, schema.sql и public/
-const MAX_BODY = 1 << 20;
+const MAX_BODY = 192 * 1024; // как у Worker
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
@@ -41,9 +41,11 @@ function redirect(res, location) {
 async function readBody(req) {
   const chunks = [];
   let n = 0;
-  for await (const c of req) {
+  const tooLarge = () => Object.assign(new Error('too_large'), { status: 413 });
+  if (Number(req.headers['content-length']) > MAX_BODY) throw tooLarge();
+  for await (const c of req.iterator({ destroyOnReturn: false })) {
     n += c.length;
-    if (n > MAX_BODY) { const e = new Error('too_large'); e.status = 413; throw e; }
+    if (n > MAX_BODY) throw tooLarge();
     chunks.push(c);
   }
   return Buffer.concat(chunks);
@@ -79,8 +81,9 @@ function sendFile(req, res, file, st, headers) {
  *   apkDir       — куда складывать скачанные с GitHub APK
  *   migrating()  — true, пока база переносится с Cloudflare: API отвечает «техработы»
  */
-export function createHandler({ worker, env, publicDir, apkDir, migrating = () => false }) {
-  const root = resolve(publicDir);
+export function createHandler({ worker, env, publicDir, apkDir, publicUrl = '', migrating = () => false }) {
+  const root = realpathSync(publicDir);
+  const origin = publicUrl ? new URL(publicUrl).origin : '';
   const repo = env.GITHUB_REPO && /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPO) ? env.GITHUB_REPO : '';
   const inflight = new Map();
 
@@ -92,9 +95,11 @@ export function createHandler({ worker, env, publicDir, apkDir, migrating = () =
     const f = resolve(root, '.' + p);
     if (f !== root && !f.startsWith(root + sep)) return null;
     try {
-      let st = statSync(f);
-      if (st.isDirectory()) { const i = join(f, 'index.html'); st = statSync(i); return st.isFile() ? { f: i, st } : null; }
-      return st.isFile() ? { f, st } : null;
+      let actual = realpathSync(f);
+      if (statSync(actual).isDirectory()) actual = realpathSync(join(actual, 'index.html'));
+      if (!actual.startsWith(root + sep)) return null;
+      const st = statSync(actual);
+      return st.isFile() ? { f: actual, st } : null;
     } catch (e) { return null; }
   }
 
@@ -174,13 +179,20 @@ export function createHandler({ worker, env, publicDir, apkDir, migrating = () =
   }
 
   const handler = async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
     try {
       // настоящий адрес сайта (сервер стоит за Caddy, который принимает HTTPS)
       const xfp = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
       const proto = xfp === 'https' ? 'https' : 'http';
       let host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
       if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) host = 'localhost';
-      const url = new URL(req.url || '/', `${proto}://${host}`);
+      const requestTarget = req.url || '/';
+      if (!requestTarget.startsWith('/') || requestTarget.startsWith('//')) return sendJson(res, 400, { error: 'bad_request_target' });
+      const expected = origin || `${proto}://${host}`;
+      const url = new URL(requestTarget, expected);
+      if (url.origin !== new URL(expected).origin) return sendJson(res, 400, { error: 'bad_request_target' });
       const path = url.pathname;
       const isGet = req.method === 'GET' || req.method === 'HEAD';
 
@@ -202,7 +214,7 @@ export function createHandler({ worker, env, publicDir, apkDir, migrating = () =
       }
       await callWorker(req, res, url.toString());
     } catch (e) {
-      if (e && e.status === 413) return sendJson(res, 413, { error: 'too_large' });
+      if (e && e.status === 413) return sendJson(res, 413, { error: 'too_large' }, { Connection: 'close' });
       console.error('server error', (e && e.stack) || e);
       if (!res.headersSent) sendJson(res, 500, { error: 'server_error' }); else res.destroy();
     }
@@ -251,7 +263,7 @@ async function main() {
   let migrated = !cfg.awaitMigration;
   const migrating = () => !(migrated || (migrated = existsSync(marker)));
 
-  const handler = createHandler({ worker, env, publicDir: join(APP, 'public'), apkDir: join(dataDir, 'apk'), migrating });
+  const handler = createHandler({ worker, env, publicDir: join(APP, 'public'), apkDir: join(dataDir, 'apk'), publicUrl, migrating });
   const server = http.createServer(handler);
   server.keepAliveTimeout = 65000;
   server.requestTimeout = 60000;

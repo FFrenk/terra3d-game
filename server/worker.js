@@ -137,10 +137,32 @@ function cleanNickname(raw) {
   if (!/^[\p{L}\p{N}_\-. ]+$/u.test(n)) return null;
   return n;
 }
+class BodyTooLarge extends Error {}
+async function readRequestBody(request) {
+  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) throw new BodyTooLarge();
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader(), chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_BODY_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new BodyTooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const body = new Uint8Array(length);
+  let offset = 0;
+  for (const bytes of chunks) { body.set(bytes, offset); offset += bytes.byteLength; }
+  return body;
+}
 async function readJson(request) {
-  const len = Number(request.headers.get('content-length') || 0);
-  if (len > MAX_BODY_BYTES) return null;
-  try { return await request.json(); } catch (e) { return null; }
+  const body = await readRequestBody(request);
+  try { return JSON.parse(dec.decode(body)); } catch (e) { return null; }
 }
 async function authedSub(request, env) {
   const h = request.headers.get('Authorization') || '';
@@ -168,6 +190,7 @@ function escHtml(s) {
 }
 // Небольшая страница, которую игрок видит в браузере после Google.
 function htmlPage(status, { title, text, primary, primaryLabel, secondary, secondaryLabel, auto }) {
+  const nonce = randomToken(16);
   const btn = (href, label, main) => href
     ? `<a class="btn${main ? '' : ' soft'}" href="${escHtml(href)}">${escHtml(label)}</a>` : '';
   const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
@@ -184,8 +207,12 @@ function htmlPage(status, { title, text, primary, primaryLabel, secondary, secon
 </style></head><body><div class="card"><div class="planet"></div>
 <h1>${escHtml(title)}</h1><p>${escHtml(text)}</p>
 ${btn(primary, primaryLabel, true)}${btn(secondary, secondaryLabel, false)}
-</div>${auto && primary ? `<script>setTimeout(function(){location.href=${JSON.stringify(primary)}},350)</script>` : ''}</body></html>`;
-  return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+</div>${auto && primary ? `<script nonce="${nonce}">setTimeout(function(){location.href=${JSON.stringify(primary).replace(/</g, '\\u003c')}},350)</script>` : ''}</body></html>`;
+  return new Response(html, { status, headers: {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+  } });
 }
 
 // Вернуть игрока в игру: в APK — через ссылку terra3d://, на сайте — на главную с #auth=...
@@ -234,7 +261,7 @@ async function handleAuthStart(url, env, provider = 'google') {
   const now = Date.now();
   await env.DB.prepare('DELETE FROM logins WHERE created_at < ?1').bind(now - 2 * LOGIN_TTL_MS).run();
   try {
-    await env.DB.prepare('INSERT INTO logins (state, challenge, app, created_at) VALUES (?1, ?2, ?3, ?4)').bind(state, challenge, app, now).run();
+    await env.DB.prepare('INSERT INTO logins (state, challenge, app, created_at, provider) VALUES (?1, ?2, ?3, ?4, ?5)').bind(state, challenge, app, now, provider).run();
   } catch (e) {
     return htmlPage(400, { title: 'Ссылка входа уже использована', text: 'Вернитесь в игру и нажмите кнопку входа ещё раз.' });
   }
@@ -264,11 +291,11 @@ async function handleAuthCallback(url, env) {
   const code = url.searchParams.get('code');
   const error = url.searchParams.get('error');
   const row = STATE_RE.test(state) ? await env.DB.prepare('SELECT * FROM logins WHERE state = ?1').bind(state).first() : null;
-  if (!row || row.code || Date.now() - row.created_at > LOGIN_TTL_MS) {
+  if (!row || row.provider !== 'google' || row.code || Date.now() - row.created_at > LOGIN_TTL_MS) {
     return htmlPage(400, { title: 'Ссылка входа устарела', text: 'Вернитесь в игру и нажмите «Войти через Google» ещё раз.' });
   }
   if (error || !code) {
-    await env.DB.prepare('DELETE FROM logins WHERE state = ?1').bind(state).run();
+    await env.DB.prepare('DELETE FROM logins WHERE state = ?1 AND code IS NULL').bind(state).run();
     return backToGame(url, env, row, { error: error === 'access_denied' ? 'cancelled' : 'google' });
   }
   let sub;
@@ -289,12 +316,10 @@ async function handleAuthCallback(url, env) {
     sub = await verifyGoogleIdToken(tok.id_token, env);
   } catch (e) {
     console.error('google callback', e && e.message);
-    await env.DB.prepare('DELETE FROM logins WHERE state = ?1').bind(state).run();
+    await env.DB.prepare('DELETE FROM logins WHERE state = ?1 AND code IS NULL').bind(state).run();
     return backToGame(url, env, row, { error: 'google' });
   }
-  const loginCode = randomToken(32);
-  await env.DB.prepare('UPDATE logins SET code = ?1, sub = ?2 WHERE state = ?3').bind(loginCode, sub, state).run();
-  return backToGame(url, env, row, { code: loginCode });
+  return completeProviderLogin(url, env, row, sub);
 }
 
 // Ответ Яндекса: код → токен → id аккаунта. Учётка в игре — «ya_<id>».
@@ -303,11 +328,11 @@ async function handleYandexCallback(url, env) {
   const code = url.searchParams.get('code');
   const error = url.searchParams.get('error');
   const row = STATE_RE.test(state) ? await env.DB.prepare('SELECT * FROM logins WHERE state = ?1').bind(state).first() : null;
-  if (!row || row.code || Date.now() - row.created_at > LOGIN_TTL_MS) {
+  if (!row || row.provider !== 'yandex' || row.code || Date.now() - row.created_at > LOGIN_TTL_MS) {
     return htmlPage(400, { title: 'Ссылка входа устарела', text: 'Вернитесь в игру и нажмите «Войти с Яндекс ID» ещё раз.' });
   }
   if (error || !code) {
-    await env.DB.prepare('DELETE FROM logins WHERE state = ?1').bind(state).run();
+    await env.DB.prepare('DELETE FROM logins WHERE state = ?1 AND code IS NULL').bind(state).run();
     return backToGame(url, env, row, { error: error === 'access_denied' ? 'cancelled' : 'yandex' });
   }
   let sub;
@@ -327,12 +352,18 @@ async function handleYandexCallback(url, env) {
     sub = 'ya_' + id;
   } catch (e) {
     console.error('yandex callback', e && e.message);
-    await env.DB.prepare('DELETE FROM logins WHERE state = ?1').bind(state).run();
+    await env.DB.prepare('DELETE FROM logins WHERE state = ?1 AND code IS NULL').bind(state).run();
     return backToGame(url, env, row, { error: 'yandex' });
   }
-  const loginCode = randomToken(32);
-  await env.DB.prepare('UPDATE logins SET code = ?1, sub = ?2 WHERE state = ?3').bind(loginCode, sub, state).run();
-  return backToGame(url, env, row, { code: loginCode });
+  return completeProviderLogin(url, env, row, sub);
+}
+
+async function completeProviderLogin(url, env, row, sub) {
+  const code = randomToken(32);
+  const saved = await env.DB.prepare(`UPDATE logins SET code = ?1, sub = ?2
+    WHERE state = ?3 AND provider = ?4 AND challenge = ?5 AND created_at = ?6 AND created_at >= ?7 AND code IS NULL`)
+    .bind(code, sub, row.state, row.provider, row.challenge, row.created_at, Date.now() - LOGIN_TTL_MS).run();
+  return backToGame(url, env, row, saved.meta.changes === 1 ? { code } : { error: row.provider });
 }
 
 // Игра обменивает одноразовый код на сессию, доказывая, что именно она начала вход (verifier → challenge).
@@ -346,12 +377,14 @@ async function handleExchange(request, env) {
   const row = await env.DB.prepare('SELECT * FROM logins WHERE state = ?1').bind(state).first();
   if (!row || !row.code || !row.sub) return fail(401, 'invalid_login');
   const fresh = Date.now() - row.created_at <= LOGIN_TTL_MS;
-  const ok = fresh && safeEqual(row.code, code) && safeEqual(await sha256b64url(verifier), row.challenge);
-  await env.DB.prepare('DELETE FROM logins WHERE state = ?1').bind(state).run(); // код одноразовый
-  if (!ok) return fail(401, 'invalid_login');
-  const token = await signSession(row.sub, env);
-  const p = await getPlayer(env, row.sub);
-  return json({ token, uid: row.sub, profile: p ? await profileView(env, p) : null, save: parseSave(p) });
+  if (!fresh || !safeEqual(row.code, code) || !safeEqual(await sha256b64url(verifier), row.challenge)) return fail(401, 'invalid_login');
+  const claimed = await env.DB.prepare(`DELETE FROM logins
+    WHERE state = ?1 AND code = ?2 AND challenge = ?3 AND created_at >= ?4 RETURNING sub`)
+    .bind(state, row.code, row.challenge, Date.now() - LOGIN_TTL_MS).first();
+  if (!claimed) return fail(401, 'invalid_login');
+  const token = await signSession(claimed.sub, env);
+  const p = await getPlayer(env, claimed.sub);
+  return json({ token, uid: claimed.sub, profile: p ? await profileView(env, p) : null, save: parseSave(p) });
 }
 
 
@@ -693,27 +726,30 @@ async function handleSync(request, sub, env) {
   const scoreUpdatedAt = newScore !== p.score ? now : p.score_updated_at;
 
   const week = weekId(now);
+  const syncNonce = randomToken(16);
+  const synced = (id, nonce) => `EXISTS (SELECT 1 FROM players WHERE sub = ?${id} AND sync_nonce = ?${nonce})`;
   const stmts = [
-    env.DB.prepare('UPDATE players SET save = ?1, score = ?2, rebirths = ?3, era = ?4, updated_at = ?5, score_updated_at = ?6 WHERE sub = ?7')
-      .bind(raw, newScore, v >= 5 ? totalPr : Math.floor(newScore / 10), v >= 5 ? era : newScore % 10, now, scoreUpdatedAt, sub),
+    env.DB.prepare(`UPDATE players SET save = ?1, score = ?2, rebirths = ?3, era = ?4, updated_at = ?5, score_updated_at = ?6, sync_nonce = ?8
+      WHERE sub = ?7 AND updated_at = ?9 AND save IS ?10`)
+      .bind(raw, newScore, v >= 5 ? totalPr : Math.floor(newScore / 10), v >= 5 ? era : newScore % 10,
+        Math.max(now, p.updated_at + 1), scoreUpdatedAt, sub, syncNonce, p.updated_at, p.save),
     // недельный общий топ: прирост очков с первой синхронизации на этой неделе
-    env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) VALUES (?1, 'all', ?2, ?3 - ?4, ?4, ?5)
+    env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) SELECT ?1, 'all', ?2, ?3 - ?4, ?4, ?5 WHERE ${synced(2, 6)}
       ON CONFLICT (week, board, sub) DO UPDATE SET score = ?3 - weekly_scores.base, at = ?5 WHERE ?3 - weekly_scores.base > weekly_scores.score`)
-      .bind(week, sub, newScore, p.score, now)
+      .bind(week, sub, newScore, p.score, now, syncNonce)
   ];
   // у админа лучший результат может и уменьшаться (престижи «откручиваются» в чит-меню)
-  const bestSql = admin
-    ? `INSERT INTO planet_scores (sub, planet, best, best_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (sub, planet) DO UPDATE SET best = ?3, best_at = ?4 WHERE ?3 != planet_scores.best`
-    : `INSERT INTO planet_scores (sub, planet, best, best_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (sub, planet) DO UPDATE SET best = ?3, best_at = ?4 WHERE ?3 > planet_scores.best`;
+  const bestSql = `INSERT INTO planet_scores (sub, planet, best, best_at) SELECT ?1, ?2, ?3, ?4 WHERE ${synced(1, 5)}
+    ON CONFLICT (sub, planet) DO UPDATE SET best = ?3, best_at = ?4 WHERE ?3 ${admin ? '!=' : '>'} planet_scores.best`;
   // топы планет: лучший этап + постройки (за всё время и за неделю)
   if (v >= 3 && clean.planets) {
     for (const pid of PLANET_IDS) {
       if (pid !== 'earth' && !unlockedList.includes(pid)) continue;
       const val = planetValue(pid, clean.planets[pid], era, ppr[pid]);
       if (val <= 0) continue;
-      stmts.push(env.DB.prepare(bestSql).bind(sub, pid, val, now));
-      stmts.push(env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) VALUES (?1, ?2, ?3, ?4, 0, ?5)
-        ON CONFLICT (week, board, sub) DO UPDATE SET score = ?4, at = ?5 WHERE ?4 > weekly_scores.score`).bind(week, pid, sub, val, now));
+      stmts.push(env.DB.prepare(bestSql).bind(sub, pid, val, now, syncNonce));
+      stmts.push(env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) SELECT ?1, ?2, ?3, ?4, 0, ?5 WHERE ${synced(3, 6)}
+        ON CONFLICT (week, board, sub) DO UPDATE SET score = ?4, at = ?5 WHERE ?4 > weekly_scores.score`).bind(week, pid, sub, val, now, syncNonce));
     }
   }
   // топы престижей измерений: сумма престижей всех планет измерения (за неделю — прирост с понедельника)
@@ -725,10 +761,10 @@ async function handleSync(request, sub, env) {
     for (const u of UNIVERSE_IDS) {
       const val = Math.min(prCap, UNIVERSE_PLANETS[u].reduce((a, pid) => a + (unlockedList.includes(pid) || pid === 'earth' ? ppr[pid] : 0), 0));
       if (val <= 0 && !old['u_' + u]) continue;
-      stmts.push(env.DB.prepare(bestSql).bind(sub, 'u_' + u, val, now));
-      stmts.push(env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) VALUES (?1, ?2, ?3, ?4 - ?5, ?5, ?6)
+      stmts.push(env.DB.prepare(bestSql).bind(sub, 'u_' + u, val, now, syncNonce));
+      stmts.push(env.DB.prepare(`INSERT INTO weekly_scores (week, board, sub, score, base, at) SELECT ?1, ?2, ?3, ?4 - ?5, ?5, ?6 WHERE ${synced(3, 7)}
         ON CONFLICT (week, board, sub) DO UPDATE SET score = ?4 - weekly_scores.base, at = ?6 WHERE ?4 - weekly_scores.base > weekly_scores.score`)
-        .bind(week, 'u_' + u, sub, val, old['u_' + u] || 0, now));
+        .bind(week, 'u_' + u, sub, val, old['u_' + u] || 0, now, syncNonce));
     }
   }
   if (Math.random() < 0.02) stmts.push(env.DB.prepare('DELETE FROM weekly_scores WHERE week < ?1').bind(week - 3));
@@ -741,17 +777,23 @@ async function handleSync(request, sub, env) {
       const sec = Math.max(0, (now - (meta.taps_at || now)) / 1000);
       add = Math.min(clientTaps - meta.taps_seen, Math.floor(sec * TAPS_PER_SEC) + TAPS_BURST);
     }
-    stmts.push(env.DB.prepare('UPDATE player_meta SET taps = taps + ?1, taps_seen = ?2, taps_at = ?3, ally_taps = ally_taps + (CASE WHEN alliance_id IS NULL THEN 0 ELSE ?1 END) WHERE sub = ?4')
-      .bind(add, clientTaps, now, sub));
+    stmts.push(env.DB.prepare(`UPDATE player_meta SET taps = taps + ?1, taps_seen = ?2, taps_at = ?3,
+      ally_taps = ally_taps + (CASE WHEN alliance_id = ?6 THEN ?1 ELSE 0 END) WHERE sub = ?4 AND ${synced(4, 5)}`)
+      .bind(add, clientTaps, now, sub, syncNonce, meta.alliance_id));
     if (add > 0 && meta.alliance_id) {
-      stmts.push(env.DB.prepare('UPDATE alliances SET taps = taps + ?1 WHERE id = ?2').bind(add, meta.alliance_id));
-      stmts.push(env.DB.prepare(`INSERT INTO alliance_weekly (week, alliance_id, taps, at) VALUES (?1, ?2, ?3, ?4)
-        ON CONFLICT (week, alliance_id) DO UPDATE SET taps = alliance_weekly.taps + ?3, at = ?4`).bind(week, meta.alliance_id, add, now));
+      const sameAlliance = (id, ally) => `EXISTS (SELECT 1 FROM player_meta WHERE sub = ?${id} AND alliance_id = ?${ally})`;
+      stmts.push(env.DB.prepare(`UPDATE alliances SET taps = taps + ?1 WHERE id = ?2 AND ${synced(3, 4)} AND ${sameAlliance(3, 2)}`)
+        .bind(add, meta.alliance_id, sub, syncNonce));
+      stmts.push(env.DB.prepare(`INSERT INTO alliance_weekly (week, alliance_id, taps, at)
+        SELECT ?1, ?2, ?3, ?4 WHERE ${synced(5, 6)} AND ${sameAlliance(5, 2)}
+        ON CONFLICT (week, alliance_id) DO UPDATE SET taps = alliance_weekly.taps + ?3, at = ?4`).bind(week, meta.alliance_id, add, now, sub, syncNonce));
     }
   }
-  await env.DB.batch(stmts);
+  const [saved] = await env.DB.batch(stmts);
 
   const fresh = await getPlayer(env, sub);
+  if (!fresh) return fail(404, 'no_profile');
+  if (!saved.meta.changes) return json({ error: 'stale_save', save: parseSave(fresh) }, 409);
   return json({ ok: true, score: fresh.score, rebirths: fresh.rebirths, era: fresh.era, rank: await rankOf(env, fresh) });
 }
 
@@ -1205,14 +1247,18 @@ async function handleAllianceDonate(request, sub, env) {
   const before = await env.DB.prepare('SELECT * FROM alliances WHERE id = ?1').bind(meta.alliance_id).first();
   if (!before) return fail(404, 'not_found');
   const now = Date.now(), week = weekId(now);
-  await env.DB.batch([
-    // сохранение меняем, только если с момента чтения его никто не перезаписал
-    env.DB.prepare('UPDATE players SET save = ?1 WHERE sub = ?2 AND updated_at = ?3').bind(JSON.stringify(save), sub, p.updated_at),
-    env.DB.prepare('UPDATE alliances SET gems = gems + ?1 WHERE id = ?2').bind(amount, meta.alliance_id),
-    env.DB.prepare('UPDATE player_meta SET ally_gems = ally_gems + ?1 WHERE sub = ?2').bind(amount, sub),
-    env.DB.prepare(`INSERT INTO alliance_weekly (week, alliance_id, taps, gems, at) VALUES (?1, ?2, 0, ?3, ?4)
+  const [debit] = await env.DB.batch([
+    // Каждый счётчик обновляется, только когда в той же транзакции прошёл предыдущий шаг.
+    env.DB.prepare(`UPDATE players SET save = ?1, updated_at = MAX(updated_at + 1, ?6)
+      WHERE sub = ?2 AND updated_at = ?3 AND save = ?4
+      AND EXISTS (SELECT 1 FROM player_meta WHERE sub = ?2 AND alliance_id = ?5)
+      AND EXISTS (SELECT 1 FROM alliances WHERE id = ?5)`).bind(JSON.stringify(save), sub, p.updated_at, p.save, meta.alliance_id, now),
+    env.DB.prepare('UPDATE alliances SET gems = gems + ?1 WHERE id = ?2 AND changes() = 1').bind(amount, meta.alliance_id),
+    env.DB.prepare('UPDATE player_meta SET ally_gems = ally_gems + ?1 WHERE sub = ?2 AND alliance_id = ?3 AND changes() = 1').bind(amount, sub, meta.alliance_id),
+    env.DB.prepare(`INSERT INTO alliance_weekly (week, alliance_id, taps, gems, at) SELECT ?1, ?2, 0, ?3, ?4 WHERE changes() = 1
       ON CONFLICT (week, alliance_id) DO UPDATE SET gems = alliance_weekly.gems + ?3, at = ?4`).bind(week, meta.alliance_id, amount, now)
   ]);
+  if (!debit.meta.changes) return fail(409, 'donation_conflict');
   const view = await allianceView(env, meta.alliance_id, sub);
   return json({ ok: true, amount, alliance: view, levelUp: view.level > allyLevel(allyPower(before)) });
 }
@@ -1419,6 +1465,8 @@ function ensureSchema(env) {
       'ALTER TABLE alliances ADD COLUMN gems INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE alliance_weekly ADD COLUMN gems INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE player_meta ADD COLUMN reward_week INTEGER NOT NULL DEFAULT 0',
+      "ALTER TABLE logins ADD COLUMN provider TEXT NOT NULL DEFAULT 'google'",
+      "ALTER TABLE players ADD COLUMN sync_nonce TEXT NOT NULL DEFAULT ''",
       `CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, sub TEXT NOT NULL,
         nickname TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)`,
       'CREATE INDEX IF NOT EXISTS idx_chat_channel ON chat_messages (channel, id)',
@@ -1450,8 +1498,6 @@ async function handleClient(request, env) {
 const TWITCH_PREFIX = 'tw_';
 const LINK_TTL_MS = 10 * 60 * 1000;   // код привязки живёт 10 минут
 
-// последняя попытка входа из панели — для проверки настройки (GET /api/twitch/status, без секретов и личных данных)
-let twitchLast = null;
 async function verifyTwitchJwt(token, env) {
   const secrets = String(env.TWITCH_EXT_SECRET || '').split(/[\s,]+/).filter(Boolean);
   token = String(token || '');
@@ -1468,33 +1514,23 @@ async function verifyTwitchJwt(token, env) {
     try { raw = Uint8Array.from(atob(secrets[i]), c => c.charCodeAt(0)); } catch (e) { continue; }
     if (!raw.length) continue;
     const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
-    if (await crypto.subtle.verify('HMAC', key, sig, data)) ok = 'secret' + (i + 1);
+    ok = await crypto.subtle.verify('HMAC', key, sig, data);
   }
-  if (!ok) return { fail: 'bad_signature', claims: twitchClaims(header, payload) };
+  if (!ok) return { fail: 'bad_signature' };
   if (!Number.isFinite(payload.exp) || payload.exp < Math.floor(Date.now() / 1000)) return { fail: 'expired' };
   const id = String(payload.opaque_user_id || '');
-  return { id, logged: /^U[A-Za-z0-9]{1,64}$/.test(id), by: ok };
-}
-// для проверки настройки: только тип токена и роль, без идентификаторов зрителя
-function twitchClaims(header, payload) {
-  return { alg: String(header.alg || '').slice(0, 10), role: String(payload.role || '').slice(0, 20),
-    ttl: Number.isFinite(payload.exp) ? Math.round(payload.exp - Date.now() / 1000) : null, channel: !!payload.channel_id };
+  return { id, logged: /^U[A-Za-z0-9]{1,64}$/.test(id) };
 }
 async function twitchViewer(request, env) {
   const body = await readJson(request);
   const tw = await verifyTwitchJwt(body && body.token, env);
-  twitchLast = { at: Date.now(), result: tw.fail || (tw.logged ? 'ok' : 'anonymous'), by: tw.by || null, claims: tw.claims || null };
   if (tw.fail === 'no_secret') return { err: fail(503, 'twitch_not_configured') };
   if (tw.fail) return { err: fail(401, 'invalid_twitch_token') };
   if (!tw.logged) return { err: fail(403, 'twitch_login_required') };
   return { tw, body };
 }
 function handleTwitchStatus(env) {
-  const secrets = String(env.TWITCH_EXT_SECRET || '').split(/[\s,]+/).filter(Boolean);
-  const b64 = secrets.map(s => { try { return /^[A-Za-z0-9+/]+={0,2}$/.test(s) && atob(s).length >= 16; } catch (e) { return false; } });
-  // длина строки и число байт после base64 (секрет расширения Twitch — обычно 44 символа / 32 байта); сами секреты не показываются
-  const shape = secrets.map(s => { let n = 0; try { n = atob(s).length; } catch (e) {} return `${s.length}/${n}`; });
-  return json({ configured: secrets.length > 0, secrets: secrets.length, secretsBase64: b64, shape, last: twitchLast });
+  return json({ configured: /[^\s,]/.test(env.TWITCH_EXT_SECRET || '') });
 }
 async function sessionReply(env, sub, extra = {}) {
   const token = await signSession(sub, env);
@@ -1543,13 +1579,17 @@ async function handleTwitchLink(request, env) {
     await addFail(env, failKey, now);
     return fail(404, 'code_not_found');
   }
-  // отдельная Twitch-учётка этого зрителя больше не нужна — её прогресс заменяется прогрессом из игры
-  await deleteAccount(env, TWITCH_PREFIX + tw.id);
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM link_codes WHERE code = ?1').bind(code),
-    env.DB.prepare(`INSERT INTO twitch_links (twitch_id, sub, created_at) VALUES (?1, ?2, ?3)
-      ON CONFLICT (twitch_id) DO UPDATE SET sub = ?2, created_at = ?3`).bind(tw.id, row.sub, now)
+  const [linked] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO twitch_links (twitch_id, sub, created_at)
+      SELECT ?1, l.sub, ?3 FROM link_codes l JOIN players p ON p.sub = l.sub
+      WHERE l.code = ?4 AND l.sub = ?2 AND l.expires_at = ?5 AND l.expires_at >= ?3
+      ON CONFLICT (twitch_id) DO UPDATE SET sub = excluded.sub, created_at = excluded.created_at`)
+      .bind(tw.id, row.sub, now, code, row.expires_at),
+    env.DB.prepare('DELETE FROM link_codes WHERE code = ?1 AND changes() = 1').bind(code)
   ]);
+  if (!linked.meta.changes) return fail(404, 'code_not_found');
+  // После успешной привязки временная Twitch-учётка больше не нужна.
+  await deleteAccount(env, TWITCH_PREFIX + tw.id);
   return sessionReply(env, row.sub, { linked: true });
 }
 
@@ -1588,7 +1628,7 @@ async function proxyTo(to, request, url) {
     if (v) headers.set(k, v);
   }
   const init = { method: request.method, headers, redirect: 'manual' };
-  if (!['GET', 'HEAD'].includes(request.method)) init.body = await request.arrayBuffer();
+  if (!['GET', 'HEAD'].includes(request.method)) init.body = await readRequestBody(request);
   try {
     const r = await fetch(to + url.pathname + url.search, init);
     const h = new Headers(r.headers);
@@ -1662,6 +1702,7 @@ export default {
       }
       return fail(404, 'not_found');
     } catch (e) {
+      if (e instanceof BodyTooLarge) return fail(413, 'too_large');
       console.error('worker error', (e && e.stack) || e);
       return fail(500, 'server_error');
     }

@@ -161,9 +161,10 @@ const PlanetGfx = (() => {
   function makeTex(pid, era, look) {
     const P = PLANETS[pid], E = P.eras[era], kind = look ? look.kind : pid;
     const day = canvas(TW, TH), night = canvas(TW, TH, '#000');
-    const base = new ImageData(AW, AH), aux = new ImageData(AW, AH);
-    const D = base.data, A = aux.data;
+    const base = new ImageData(AW, AH), aux = new ImageData(AW, AH), relief = new ImageData(AW, AH);
+    const D = base.data, A = aux.data, B = relief.data;
     const t = terrain(pid), H = t.h, M = t.m, q = t.q, rand = rng(t.seed + era * 101);
+    const grain = extra(pid + ':grain', () => field(t.seed ^ 0x4da6b3, 14, 4));
     const opt = { cloudA: 0, cloudC: [255, 255, 255], nightA: 1, spec: 0.9, emis: 0, glow: 0, glowC: [0, 0, 0], amb: 0.13, atm: rgb(E.halo || '#60a5fa'), atmK: 0.8, over: 0, pulse: 0, nearest: false, rot: 1, cloud: 'earth' };
     const put = (k, c) => { const o = k * 4; D[o] = c[0]; D[o + 1] = c[1]; D[o + 2] = c[2]; D[o + 3] = 255; };
     const spec = new Uint8Array(AW * AH), emis = new Uint8Array(AW * AH);
@@ -180,15 +181,19 @@ const PlanetGfx = (() => {
       const grass = rgb(era === 3 ? '#5b7a2a' : era === 5 ? '#1f7a33' : '#3f8a34'), forest = rgb(era === 5 ? '#145a26' : '#2a6b2c');
       const desert = rgb('#cfa862'), mount = rgb('#7a6650'), snow = rgb('#f2f6fb'), sand = rgb('#d9c48d');
       const fieldA = rgb('#c9b04a'), fieldB = rgb('#9fbf45'), city = rgb('#8d8f93');
-      const crust = rgb('#2c211c'), crust2 = rgb('#4a3528'), lava = rgb('#ffb12e'), lava2 = rgb('#ff5a1f');
+      const crust = rgb('#151a20'), crust2 = rgb('#525052'), lava = rgb('#ffd078'), lava2 = rgb('#e83e16');
       const pop = M;
       for (let k = 0; k < H.length; k++) {
         const h = H[k], lat = Math.abs(SLAT[k]), m = M[k];
         let c;
         if (lavaWorld) {
-          const vein = 1 - Math.abs(m * 2.6);   // прожилки лавы
-          if (h < q(0.28) || vein > 0.86) { c = mixc(lava2, lava, sstep(0.86, 1, vein) * 0.6 + sstep(q(0.28), q(0.05), h) * 0.6); emis[k] = 255; }
-          else c = mixc(crust, crust2, sstep(q(0.3), q(0.95), h));
+          const fissure = Math.abs(m + 0.15 * grain[k]);
+          const vein = (1 - sstep(0.006, 0.037, fissure)) * sstep(-0.18, -0.02, h);
+          const basin = 1 - sstep(q(0.02), q(0.12), h + 0.18 * grain[k]);
+          const heat = Math.max(vein, basin);
+          const stone = mixc(crust, crust2, sstep(-0.24, 0.46, h + grain[k] * 0.55));
+          c = mixc(stone, mixc(lava2, lava, heat * heat), heat);
+          emis[k] = 255 * heat;
         } else if (h < sea) {
           const d = (sea - h) / (sea - q(0) + 1e-6);
           c = mixc(shallow, deep, sstep(0, 0.45, d)); spec[k] = 255;
@@ -213,7 +218,7 @@ const PlanetGfx = (() => {
         put(k, c);
       }
       opt.cloudA = [0.45, 0.5, 0.78, 0.85, 0.85, 0.9, 0.85, 0.8, 0.8, 0.75, 0.7, 0.68, 0.65, 0.62, 0.6][era];
-      if (era === 0) { opt.cloudC = [96, 84, 80]; opt.emis = 1; opt.pulse = 1; opt.atmK = 0.6; }
+      if (era === 0) { opt.cloudA = 0.30; opt.cloudC = [91, 86, 88]; opt.emis = 1.1; opt.pulse = 1; opt.atm = rgb('#6fbbb5'); opt.atmK = 0.55; }
       if (era === 1) opt.cloudC = [205, 205, 210];
       const lightsN = era >= 10 ? 5200 : [0, 0, 0, 0, 0, 0, 900, 1800, 3000, 4400][era] || 0;
       paintFeatures = () => {
@@ -409,9 +414,16 @@ const PlanetGfx = (() => {
     if (paintFeatures) paintFeatures();
     // служебная карта: вода, свечение, облака
     const cl = opt.cloudA > 0 ? clouds(opt.cloud) : null;
-    for (let k = 0, o = 0; k < AW * AH; k++, o += 4) { A[o] = spec[k]; A[o + 1] = emis[k]; A[o + 2] = cl ? cl[k] : 0; A[o + 3] = 255; }
+    for (let k = 0, o = 0; k < AW * AH; k++, o += 4) {
+      A[o] = spec[k]; A[o + 1] = emis[k]; A[o + 2] = cl ? cl[k] : 0; A[o + 3] = 255;
+      B[o] = 127 + (H[k] * 0.68 + grain[k] * 0.32) * 120;
+      B[o + 1] = 128 + grain[k] * 120;
+      B[o + 3] = 255;
+    }
     const auxC = canvas(AW, AH); auxC.g.putImageData(aux, 0, 0);
-    return { day: day.c, night: night.c, aux: auxC.c, opt };
+    const reliefC = canvas(AW, AH); reliefC.g.putImageData(relief, 0, 0);
+    opt.relief = opt.nearest ? 0 : kind === 'jupiter' || kind === 'venus' ? 0.28 : 1;
+    return { day: day.c, night: night.c, aux: auxC.c, relief: reliefC.c, opt };
   }
   // кратер: дно, тень у верхнего левого края, светлый вал справа снизу
   function crater(g, lon, lat, r, dark, a) {
@@ -556,8 +568,8 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 vP;
-uniform sampler2D uDay, uNight, uAux;
-uniform float uRot, uCRot, uCloudA, uNightA, uSpec, uEmis, uGlow, uAmb, uPx, uOver, uAtmK;
+uniform sampler2D uDay, uNight, uAux, uRelief;
+uniform float uRot, uCRot, uCloudA, uNightA, uSpec, uEmis, uGlow, uAmb, uPx, uOver, uAtmK, uReliefK, uMotion, uTime;
 uniform vec3 uAtm, uCloudC, uGlowC;
 void main() {
   float r2 = dot(vP, vP);
@@ -569,24 +581,42 @@ void main() {
   vec2 uv = vec2(fract(th - uRot), v);
   vec3 day = texture2D(uDay, uv).rgb;
   vec3 aux = texture2D(uAux, uv).rgb;
-  float dens = texture2D(uAux, vec2(fract(th - uCRot), v)).b;
-  float cloud = dens * uCloudA;
-  vec3 ld = normalize(vec3(-0.62, -0.52, 0.58));
+  vec2 cuv = vec2(fract(th - uCRot + 0.005 * sin(v * 17.0 + uTime * 0.30) * uMotion), v);
+  float dens = texture2D(uAux, cuv).b;
+  float cloud = smoothstep(0.03, 0.92, dens) * uCloudA;
+  vec3 ld = normalize(vec3(-0.70, -0.46, 0.54));
   float ndl = dot(n, ld);
-  float lit = smoothstep(-0.22, 0.62, ndl);
-  vec3 col = day * (uAmb + (1.0 - uAmb) * lit);
-  col *= mix(vec3(1.0), vec3(1.1, 0.9, 0.78), smoothstep(0.3, 0.0, abs(ndl - 0.04)) * 0.55);
+  float lit = smoothstep(-0.19, 0.71, ndl);
+  float reliefLight = 1.0;
+  if (uReliefK > 0.0) {
+    vec2 rock = texture2D(uRelief, uv).rg;
+    float east = texture2D(uRelief, uv + vec2(0.003, 0.0)).r - rock.r;
+    float north = texture2D(uRelief, uv + vec2(0.0, 0.005)).r - rock.r;
+    vec3 tangent = normalize(vec3(max(n.z, 0.001), 0.0, -n.x));
+    vec3 normal = normalize(n - (tangent * east + cross(n, tangent) * north) * uReliefK * 7.0);
+    float incidence = dot(normal, ld);
+    reliefLight = mix(1.0, clamp(1.0 + (incidence - ndl) * 1.9 + (rock.g - 0.5) * 0.9, 0.56, 1.43), 1.0 - aux.r * 0.87);
+  }
+  vec3 col = day * (uAmb + (1.0 - uAmb) * lit) * reliefLight;
+  col *= mix(vec3(1.0), vec3(1.12, 0.91, 0.77), (1.0 - smoothstep(0.0, 0.32, abs(ndl - 0.04))) * 0.55);
   vec3 h = normalize(ld + vec3(0.0, 0.0, 1.0));
   float sp = pow(max(dot(n, h), 0.0), 90.0) * aux.r * uSpec * (1.0 - cloud);
-  col += vec3(1.0, 0.95, 0.86) * sp * 0.75 * lit;
-  col = max(col, day * aux.g * uEmis);
+  float glint = 0.82 + 0.18 * sin(th * 211.0 + v * 139.0 + uTime * 1.8) * uMotion;
+  col += vec3(0.80, 0.94, 1.0) * sp * 0.88 * lit * glint;
+  float surge = 0.86 + 0.14 * sin(uv.x * 39.0 + v * 26.0 - uTime * 1.25) * uMotion;
+  col = max(col, day * aux.g * uEmis * surge);
   col += uGlowC * uGlow;
-  vec3 cc = uCloudC * (0.8 + 0.22 * dens) * (uAmb * 0.55 + lit * 1.0);
+  if (uCloudA > 0.01 && uReliefK > 0.0) {
+    float shade = texture2D(uAux, cuv + vec2(-0.006, -0.008)).b;
+    col *= 1.0 - shade * uCloudA * lit * 0.25;
+  }
+  vec3 cc = uCloudC * (0.70 + 0.35 * dens) * (uAmb * 0.58 + lit * 1.10);
   col = mix(col, cc, cloud);
-  float nightW = smoothstep(0.14, -0.3, ndl);
+  float nightW = 1.0 - smoothstep(-0.30, 0.14, ndl);
   col += texture2D(uNight, uv).rgb * nightW * uNightA * (1.0 - cloud * (1.0 - uOver) * 0.8);
   float fres = pow(1.0 - n.z, 2.4);
-  col += uAtm * fres * uAtmK * (0.18 + 0.95 * lit);
+  col += uAtm * fres * uAtmK * (0.10 + 1.0 * lit);
+  col += uAtm * pow(1.0 - n.z, 9.0) * lit * 0.22 * uAtmK;
   gl_FragColor = vec4(col * edge, edge);
 }`;
   let gl = null, glc = null, prog = null, U = {}, ok = false, failed = false, glSize = 0;
@@ -608,8 +638,9 @@ void main() {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       const loc = gl.getAttribLocation(prog, 'aP');
       gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      ['uDay', 'uNight', 'uAux', 'uRot', 'uCRot', 'uCloudA', 'uNightA', 'uSpec', 'uEmis', 'uGlow', 'uAmb', 'uPx', 'uOver', 'uAtmK', 'uAtm', 'uCloudC', 'uGlowC'].forEach(k => U[k] = gl.getUniformLocation(prog, k));
+      ['uDay', 'uNight', 'uAux', 'uRelief', 'uRot', 'uCRot', 'uCloudA', 'uNightA', 'uSpec', 'uEmis', 'uGlow', 'uAmb', 'uPx', 'uOver', 'uAtmK', 'uAtm', 'uCloudC', 'uGlowC', 'uReliefK', 'uMotion', 'uTime'].forEach(k => U[k] = gl.getUniformLocation(prog, k));
       gl.uniform1i(U.uDay, 0); gl.uniform1i(U.uNight, 1); gl.uniform1i(U.uAux, 2);
+      gl.uniform1i(U.uRelief, 3);
       gl.clearColor(0, 0, 0, 0);
       glc.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ok = false; texCache.clear(); });
       glc.addEventListener('webglcontextrestored', () => { failed = false; ok = false; init(); });
@@ -619,6 +650,12 @@ void main() {
       failed = true; ok = false;
     }
     return ok;
+  }
+  function textures(m) {
+    return { day: upload(m.day, m.opt.nearest), night: upload(m.night, false), aux: upload(m.aux, m.opt.nearest), relief: upload(m.relief, false), opt: m.opt };
+  }
+  function releaseTextures(T) {
+    for (const key of ['day', 'night', 'aux', 'relief']) gl.deleteTexture(T[key]);
   }
   function upload(src, nearest) {
     const tx = gl.createTexture();
@@ -638,16 +675,16 @@ void main() {
     if (T) { texCache.delete(key); texCache.set(key, T); return T; }   // свежий — в конец очереди
     if (temp) {   // для картинки на карте: не вытесняем из памяти текстуры текущей планеты
       const m = makeTex(pid, era, PLANETS[pid].look || null);
-      return { day: upload(m.day, m.opt.nearest), night: upload(m.night, false), aux: upload(m.aux, m.opt.nearest), opt: m.opt, temp: true };
+      return { ...textures(m), temp: true };
     }
     const P = PLANETS[pid];
     const t0 = performance.now();
     const m = makeTex(pid, era, P.look || null);
-    T = { day: upload(m.day, m.opt.nearest), night: upload(m.night, false), aux: upload(m.aux, m.opt.nearest), opt: m.opt, ms: Math.round(performance.now() - t0) };
+    T = { ...textures(m), ms: Math.round(performance.now() - t0) };
     texCache.set(key, T);
     while (texCache.size > 6) {   // держим в памяти видеокарты несколько последних
       const [k0, old] = texCache.entries().next().value;
-      gl.deleteTexture(old.day); gl.deleteTexture(old.night); gl.deleteTexture(old.aux);
+      releaseTextures(old);
       texCache.delete(k0);
     }
     return T;
@@ -664,6 +701,7 @@ void main() {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.day);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.night);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, T.aux);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, T.relief);
     const pulse = opt.pulse ? 0.82 + 0.18 * Math.sin((o.now || 0) / 520) : 1;
     gl.uniform1f(U.uRot, ((o.rot || 0) * opt.rot) / TAU);
     gl.uniform1f(U.uCRot, (o.cloudRot || 0) / TAU);
@@ -676,12 +714,15 @@ void main() {
     gl.uniform1f(U.uPx, 2.6 / glSize);
     gl.uniform1f(U.uOver, opt.over);
     gl.uniform1f(U.uAtmK, opt.atmK);
+    gl.uniform1f(U.uReliefK, o.low ? 0 : opt.relief);
+    gl.uniform1f(U.uMotion, o.low || o.still ? 0 : 1);
+    gl.uniform1f(U.uTime, ((o.now || 0) / 1000) % 2048);
     gl.uniform3f(U.uAtm, opt.atm[0] / 255, opt.atm[1] / 255, opt.atm[2] / 255);
     gl.uniform3f(U.uCloudC, opt.cloudC[0] / 255, opt.cloudC[1] / 255, opt.cloudC[2] / 255);
     gl.uniform3f(U.uGlowC, opt.glowC[0] / 255, opt.glowC[1] / 255, opt.glowC[2] / 255);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     ctx.drawImage(glc, 0, 0, glSize, glSize, x - R, y - R, R * 2, R * 2);
-    if (T.temp) { gl.deleteTexture(T.day); gl.deleteTexture(T.night); gl.deleteTexture(T.aux); }
+    if (T.temp) releaseTextures(T);
     return true;
   }
   // маленькая картинка планеты (для карты и окна входа)
