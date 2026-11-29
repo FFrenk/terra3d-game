@@ -44,7 +44,6 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://" + ASSET_HOST + "/index.html";
     private static final String AUTH_SCHEME = "terra3d";
     private static final String AUTH_HOST = "auth";
-    private static final int SPACE_COLOR = 0xFF02040D;
 
     private WebView webView;
     private boolean pageReady = false;
@@ -59,7 +58,7 @@ public class MainActivity extends Activity {
         }
 
         webView = new WebView(this);
-        webView.setBackgroundColor(SPACE_COLOR);
+        webView.setBackgroundColor(getColor(R.color.space));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
@@ -152,7 +151,7 @@ public class MainActivity extends Activity {
         Bundle extras = new Bundle();
         extras.putBinder("android.support.customtabs.extra.SESSION", null);
         intent.putExtras(extras);
-        intent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", SPACE_COLOR);
+        intent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", getColor(R.color.space));
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {

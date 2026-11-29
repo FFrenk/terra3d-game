@@ -14,7 +14,7 @@ const RES = {
   // Марс
   regolith: { name: 'Реголит',   icon: '🏜️', tint: 'rgba(234,88,12,0.22)' },
   ice:      { name: 'Лёд',       icon: '❄️', tint: 'rgba(125,211,252,0.2)' },
-  iron:     { name: 'Железо',    icon: '⚙️', tint: 'rgba(148,163,184,0.22)' },
+  iron:     { name: 'Железо',    icon: '⛓️', tint: 'rgba(148,163,184,0.22)' },
   oxygen:   { name: 'Кислород',  icon: '🅾️', tint: 'rgba(103,232,249,0.2)' },
   // Юпитер
   hydrogen: { name: 'Водород',   icon: '🎈', tint: 'rgba(251,146,60,0.2)' },
@@ -24,7 +24,7 @@ const RES = {
   // Венера
   cloud:    { name: 'Облака',    icon: '☁️', tint: 'rgba(253,230,138,0.2)' },
   heat:     { name: 'Жар',       icon: '🔥', tint: 'rgba(249,115,22,0.22)' },
-  sulfur:   { name: 'Сера',      icon: '🧪', tint: 'rgba(190,242,100,0.2)' },
+  sulfur:   { name: 'Сера',      icon: '🧂', tint: 'rgba(190,242,100,0.2)' },
   carbon:   { name: 'Углерод',   icon: '🪨', tint: 'rgba(120,113,108,0.25)' },
   // Меркурий
   ore:      { name: 'Руда',      icon: '⛰️', tint: 'rgba(168,162,158,0.22)' },

@@ -8,6 +8,7 @@ const RAW_CONFIG = window.TERRA_CONFIG || {};
 const IS_APP = typeof window.TerraNative === 'object' && window.TerraNative !== null; // запущено внутри APK
 const IS_TWITCH = !!RAW_CONFIG.TWITCH;   // сборка для панели под трансляцией на Twitch (server/twitch/build.sh)
 if (IS_TWITCH) document.documentElement.classList.add('twitch');
+if (IS_APP) document.documentElement.classList.add('native');
 // номер сборки APK (v1.0.N) — приложение дописывает его в User-Agent; на сайте 0
 const MY_BUILD = IS_APP ? (parseInt((navigator.userAgent.match(/\bTerraBuild\/(\d+)/) || [])[1], 10) || 0) : 0;
 const CONFIG = { API_URL: '', APK_URL: String(RAW_CONFIG.APK_URL || '').trim() };
@@ -777,18 +778,7 @@ function setLoginBusy(on, text, cancellable) {
 }
 function showLoginError(msg, hint) { $('loginError').innerText = msg || ''; $('loginError').classList.toggle('hint', !!hint); }
 
-// планета на экране входа — той же объёмной графикой
-function heroPlanet() {
-  const el = document.querySelector('.hero-planet');
-  if (!el || el.dataset.img || prefs.gfx === false) return;
-  const url = PlanetGfx.thumb('earth', 6, 264);
-  if (!url) return;
-  el.dataset.img = '1';
-  el.style.background = `center / cover no-repeat url(${url})`;
-  el.style.boxShadow = '0 0 44px rgba(56, 189, 248, 0.45)';
-}
 function showLogin(message) {
-  setTimeout(heroPlanet, 30);
   closeAllOverlays();
   $('loginOverlay').classList.add('open');
   setLoginBusy(false);
@@ -1984,8 +1974,8 @@ function renderChatList() {
     prevNick = m.nickname; prevAt = m.at;
     return `<div class="msg ${mine ? 'mine' : ''} ${cont ? 'cont' : ''} ${m.sys ? 'sys' : ''}" data-mid="${m.id}">
       ${mine || cont ? '' : `<span class="avatar sm" style="${avatarStyle(m.nickname)}" data-nick="${esc(m.nickname)}">${esc(initialOf(m.nickname))}</span>`}
-      <div class="bubble">${mine || cont ? '' : `<div class="m-nick" data-nick="${esc(m.nickname)}">${esc(m.nickname)}${m.admin ? ' <i class="adm">🛡️ админ</i>' : ''}${m.ally ? ` <i class="m-ally">${m.ally}</i>` : ''}</div>`}
-        <div class="m-text">${esc(m.text)}</div><div class="m-time">${chatTime(m.at)}${isAdmin && !mine ? ` <button class="m-del" data-action="chatdel" data-id="${m.id}" type="button">🗑</button> <button class="m-del" data-action="chatmute" data-id="${esc(m.nickname)}" type="button">🔇</button>` : ''}</div></div>
+      <div class="bubble">${mine || cont ? '' : `<div class="m-nick" data-nick="${esc(m.nickname)}"><span data-player-text>${esc(m.nickname)}</span>${m.admin ? ' <i class="adm">🛡️ админ</i>' : ''}${m.ally ? ` <i class="m-ally">${m.ally}</i>` : ''}</div>`}
+        <div class="m-text" data-player-text>${esc(m.text)}</div><div class="m-time">${chatTime(m.at)}${isAdmin && !mine ? ` <button class="m-del" data-action="chatdel" data-id="${m.id}" type="button" aria-label="Удалить сообщение">🗑</button> <button class="m-del" data-action="chatmute" data-id="${esc(m.nickname)}" type="button" aria-label="Ограничить доступ к чату">🔇</button>` : ''}</div></div>
     </div>`;
   }).join('') : `<div class="empty"><div class="empty-ico">💬</div><div class="empty-text">${ui.chatTab === 'dm' ? 'Здесь пока пусто — напишите первым!' : 'Сообщений пока нет — начните разговор!'}</div></div>`;
   if (atBottom || !L.scrolled) { el.scrollTop = el.scrollHeight; L.scrolled = true; }
@@ -2040,7 +2030,7 @@ const TUT_REWARD = 3;
 const TUT = [
   { title: 'Добро пожаловать, командир! 🚀', text: 'Перед вами молодая планета. Вы проведёте её через эпохи — от лавы до звёздной империи, а потом откроете новые миры.', btn: 'Начать' },
   { target: 'planet', title: 'Тапайте по планете 👆', text: 'Каждый тап приносит ☀️ Солнце — главный ресурс Земли. Сделайте 10 тапов.', wait: 'tap', need: 10 },
-  { target: '.tab-btn[data-tab="build"]', title: 'Постройки 🏗️', text: 'Откройте вкладку «Постройки» внизу.', wait: 'tab:build' },
+  { target: '.tab-btn[data-tab="build"]', title: 'Постройки 🏗️', text: 'Откройте вкладку «Постройки».', wait: 'tab:build' },
   { target: () => document.querySelector('[data-card="solar_collector"] .btn-buy'), title: 'Первая постройка', text: 'Купите «Поглотитель света»: он сам собирает Солнце — даже когда вас нет в игре.', wait: 'build' },
   { target: '.pp-mini', title: 'Цели престижа 🌀', text: 'Здесь видно, сколько осталось до престижа: он сбрасывает планету, но навсегда удваивает её доход.', btn: 'Дальше' },
   { target: '#eraCard', title: 'Эволюция ⏫', text: 'Копите ресурсы и жмите «Эволюция» — планета перейдёт в новую эпоху и откроет новые постройки.', btn: 'Дальше' },
@@ -2383,30 +2373,34 @@ function initCanvas() {
   requestAnimationFrame(renderFrame);
 }
 
-// Планета занимает всё место между верхней панелью и низом экрана (или открытой панелью — тогда она
-// плавно уезжает вверх и становится меньше, но по ней можно тапать). Цель — layout, рисуем с плавным переходом.
+// На широком экране меню занимает отдельную колонку. На узком панель поднимается над нижним меню.
 const layout = { tx: 200, ty: 150, tr: 90, init: false };
 let dprNow = 1;
+function desktopLayout() { return getComputedStyle($('stage')).getPropertyValue('--desktop-layout').trim() === '1'; }
 function resizeCanvas() {
   const dpr = dprNow = Math.min(window.devicePixelRatio || 1, prefs.lowfx ? 1.5 : 3);
-  cw = window.innerWidth || 380;
-  ch = window.innerHeight || 640;
-  canvas.width = Math.round(cw * dpr);
-  canvas.height = Math.round(ch * dpr);
+  const viewport = $('viewport');
+  cw = viewport.clientWidth || window.innerWidth;
+  ch = viewport.clientHeight || window.innerHeight;
+  const width = Math.round(cw * dpr), height = Math.round(ch * dpr);
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const stage = $('stage');
+  const desktop = desktopLayout();
   const short = ch < 620;
   if (document.body.classList.contains('short') !== short) document.body.classList.toggle('short', short);
-  const hudH = $('hud').offsetHeight || 90, dockH = $('dock').offsetHeight || 130;
+  const hudH = $('hud').offsetHeight || 90;
+  const dockH = desktop ? $('eraCard').offsetHeight + 20 : $('dock').offsetHeight || 130;
   stage.style.setProperty('--hud-h', hudH + 'px');
   stage.style.setProperty('--dock-h', dockH + 'px');
   // на низком экране панель — от шапки до меню (планету видно, когда панель закрыта)
   const sheetH = short ? Math.max(160, ch - hudH - dockH - 2) : Math.round(Math.max(230, Math.min(ch * 0.6, ch - hudH - dockH - 170)));
   stage.style.setProperty('--sheet-h', sheetH + 'px');
-  const top = hudH + 2, bottom = (ui.tab ? ch - dockH - sheetH : ch - dockH) - 6;
+  const top = hudH + 2, bottom = (ui.tab && !desktop ? ch - dockH - sheetH : ch - dockH) - 6;
   const areaH = Math.max(80, bottom - top);
   // боковых кнопок больше нет: ширину ограничивают только кольца и орбиты (≈1.45 радиуса)
-  layout.tr = Math.max(26, Math.min((cw / 2 - 6) / 1.45, areaH / 2.45, 240));
+  layout.tr = Math.max(26, Math.min((cw / 2 - 6) / 1.45, areaH / 2.45, desktop ? 320 : 240));
   layout.tx = cw / 2;
   layout.ty = top + areaH / 2 + layout.tr * 0.1;   // чуть ниже середины: сверху место для шапки
   if (!layout.init) { layout.init = true; planetRadius = layout.tr; cx = layout.tx; cy = layout.ty; }
@@ -2883,7 +2877,7 @@ function drawHat(R) {
     const it = COSMETICS.find(c => c.id === id); if (!it) return;
     const sz = R * (id === 'hat_shades' ? 0.75 : 0.62);
     const bob = Math.sin(performance.now() / 700) * R * 0.02;
-    ctx.drawImage(emojiSprite(it.icon), cx - sz / 2, cy - R - sz * (id === 'hat_shades' ? 0.42 : 0.62) + bob, sz, sz);
+    GameIcons.draw(ctx, it.icon, cx - sz / 2, cy - R - sz * (id === 'hat_shades' ? 0.42 : 0.62) + bob, sz, id);
     return;
   }
   ctx.save();
@@ -3007,19 +3001,6 @@ const SURFACE_SLOTS = (() => {
   for (let i = N - 1; i > 0; i--) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; const j = seed % (i + 1); [pts[i], pts[j]] = [pts[j], pts[i]]; }
   return pts;
 })();
-const spriteCache = new Map();
-function emojiSprite(icon) {
-  let c = spriteCache.get(icon);
-  if (!c) {
-    c = document.createElement('canvas'); c.width = c.height = 64;
-    const x = c.getContext('2d');
-    x.font = '46px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(icon, 32, 35);
-    spriteCache.set(icon, c);
-  }
-  return c;
-}
 function drawSurfaceBuildings(R, pid) {
   const counts = ps(pid).counts, items = [];
   PL(pid).buildings.forEach((b, bi) => {
@@ -3044,7 +3025,7 @@ function drawSurfaceBuildings(R, pid) {
     ctx.globalAlpha = Math.min(1, (it.z - 0.15) / 0.25) * (1 - night * 0.55);
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.beginPath(); ctx.ellipse(it.x, it.y + sz * 0.38, sz * 0.42, sz * 0.14, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.drawImage(emojiSprite(it.icon), it.x - sz / 2, it.y - sz / 2, sz, sz);
+    GameIcons.draw(ctx, it.icon, it.x - sz / 2, it.y - sz / 2, sz);
   });
   ctx.globalAlpha = 1;
 }
@@ -4692,7 +4673,7 @@ function buildResourceBar() {
   const P = PL(cur()), bar = $('resourcesBar');
   bar.style.setProperty('--n', P.res.length);
   bar.innerHTML = P.res.map(k =>
-    `<div class="res-card res-${k} ${k === P.clickRes ? 'click-res' : ''}" title="${esc(RES[k].name)}"><span class="res-icon" style="background:${RES[k].tint}">${RES[k].icon}</span><div class="res-data"><span class="res-val" id="rv-${k}">0</span><span class="res-rate" id="rr-${k}"></span></div></div>`
+    `<div class="res-card res-${k} ${k === P.clickRes ? 'click-res' : ''}" title="${esc(RES[k].name)}"><span class="res-icon">${GameIcons.html(RES[k].icon, k)}</span><div class="res-data"><span class="res-name">${esc(RES[k].name)}</span><span class="res-val" id="rv-${k}">0</span><span class="res-rate" id="rr-${k}"></span></div></div>`
   ).join('');
 }
 // «Игроки» — одна кнопка меню для чата, топа, друзей и альянса (внутри — переключатель)
@@ -4762,13 +4743,14 @@ function onPlanetChanged() {
 function renderHeaderAndEra() {
   const pid = cur(), P = PL(pid), st = ps(pid);
   const r = rates(pid);
-  const auto = perk('autoclicker') * 2 * clickGain(pid);
+  const gain = clickGain(pid);
+  const auto = perk('autoclicker') * 2 * gain;
   P.res.forEach(k => {
     const v = $('rv-' + k); if (!v) return;
     const vt = fmtShort(st.res[k]);
     if (v.textContent !== vt) v.textContent = vt;
     const rate = k === P.clickRes ? r[k] + auto : (r[k] || 0);
-    const rt = rate > 0 ? `+${rate >= 1000 ? fmtShort(rate) : fmtRate(rate)}/с` : RES[k].name;
+    const rt = rate > 0 ? `+${rate >= 1000 ? fmtShort(rate) : fmtRate(rate)}/с` : '0/с';
     if ($('rr-' + k).textContent !== rt) $('rr-' + k).textContent = rt;
   });
   const gt = fmtShort(state.gems), sp2 = fmtShort(state.sapphires);
@@ -4777,7 +4759,7 @@ function renderHeaderAndEra() {
   // престижи этой планеты; если в других (например, после чёрной дыры здесь ещё 0) — и сколько всего
   const prAll = totalPrestige(), prHere = prestigeCount(pid);
   const hs = `${P.icon} ${stageLabel(pid)} · ×${fmt(planetMult(pid))}${prHere ? ' · 🌀' + prHere : ''}${prAll > prHere ? ` · всего 🌀${fmt(prAll)}` : ''}`;
-  if ($('hudSub').innerText !== hs) $('hudSub').innerText = hs;
+  if ($('hudSub').textContent !== hs) $('hudSub').textContent = hs;
   const sp = speedMult(), bl = boostLeft(), fl = buffLeft('frenzy'), wl = buffLeft('wind');
   $('speedBadge').hidden = sp <= 1 && !bl && !fl && !wl;
   const sbt = [fl ? `🔥×${starBonus('frenzy').mult} ${fmtCountdown(fl / 1000)}` : '', wl ? `🌬️×${starBonus('wind').mult} ${fmtCountdown(wl / 1000)}` : '',
@@ -4797,6 +4779,13 @@ function renderHeaderAndEra() {
   $('dotDev').classList.toggle('pr', canPrestige(pid));
 
   const E = P.eras[st.era], N = P.eras[st.era + 1];
+  if ($('briefPlanet').textContent !== P.name) {
+    $('briefPlanet').textContent = P.name;
+    $('briefIcon').textContent = P.icon;
+  }
+  if ($('briefDescription').textContent !== E.desc) $('briefDescription').textContent = E.desc;
+  const income = `За нажатие: +${fmt(gain)} ${RES[P.clickRes].icon}`;
+  if ($('briefIncome').textContent !== income) $('briefIncome').textContent = income;
   const et = `<span class="era-num" style="--halo:${E.halo}">${stageLabel(pid)}</span><span class="era-name">${esc(E.name)}</span>`;
   if ($('eraTitle')._html !== et) { $('eraTitle').innerHTML = et; $('eraTitle')._html = et; $('eraTitle').title = N ? `Далее: ${N.name}` : 'Высшая ступень достигнута'; }
   const evolveBtn = $('evolveBtn');
@@ -4905,7 +4894,7 @@ function patchBuildPanel() {
       const l = `${g.ok ? '✅' : '⬜'} ${g.label}`, lEl = row.querySelector('.ppm-l'); if (lEl.textContent !== l) lEl.textContent = l;
       row.querySelector('.ppm-bar i').style.width = Math.min(100, g.have / g.goal * 100).toFixed(1) + '%';
     });
-    const head = mini.querySelector('.ppm-head span:last-child'), ht = info.ready ? 'Готово! Нажмите →' : `×${info.mult} → ×${info.nextMult} · +${info.gems} 💎`;
+    const head = mini.querySelector('.ppm-head > span:last-child'), ht = info.ready ? 'Готово! Нажмите →' : `×${info.mult} → ×${info.nextMult} · +${info.gems} 💎`;
     if (head.textContent !== ht) head.textContent = ht;
   }
 }
@@ -5012,7 +5001,7 @@ function cosmeticsHtml() {
         const lockedPlanet = !!itemLock(item);
         const preview = item.type === 'bg'
           ? `<div class="icon-tile swatch" style="background:${item.swatch}"><span>${item.icon}</span></div>`
-          : `<div class="icon-tile t-shop">${item.icon}</div>`;
+          : `<div class="icon-tile t-shop">${GameIcons.html(item.icon, item.id)}</div>`;
         const badge = item.legend ? `<span class="planet-badge legend">♾️ финал</span>` : item.code ? `<span class="planet-badge code">🎁 эксклюзив</span>` : item.chest ? `<span class="planet-badge chest">🧰 ${item.uni ? UNIVERSES[item.uni].short : 'редкий'}</span>` : item.planet ? `<span class="planet-badge">${PL(item.planet).icon} ${PL(item.planet).name}</span>` : item.uni ? `<span class="planet-badge">${UNIVERSES[item.uni].icon} ${UNIVERSES[item.uni].short}</span>` : '';
         let btn;
         if (owned) btn = `<button class="btn-buy ${equipped ? 'equipped' : ''}" data-action="cosmetic" data-id="${item.id}" type="button"><span>${equipped ? '✓ Надето' : 'Надеть'}</span>${equipped ? '<span class="buy-sub">снять</span>' : ''}</button>`;
@@ -5165,7 +5154,7 @@ function setupEvents() {
   $('panelClose').addEventListener('click', closePanel);
   // смахнуть панель вниз — закрыть
   let dragY = null;
-  $('panelHead').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; dragY = e.clientY; });
+  $('panelHead').addEventListener('pointerdown', (e) => { if (e.target.closest('button') || desktopLayout()) return; dragY = e.clientY; });
   window.addEventListener('pointermove', (e) => {
     if (dragY === null) return;
     const dy = Math.max(0, e.clientY - dragY);

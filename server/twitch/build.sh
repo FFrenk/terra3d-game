@@ -15,8 +15,9 @@ API="${API%/}"
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/js"
-cp "$ROOT/web/js/data.js" "$ROOT/web/js/sound.js" "$ROOT/web/js/planets.js" "$ROOT/web/js/game.js" "$T/p/js/"
-cp "$ROOT/web/icon-192.png" "$ROOT/web/privacy.html" "$ROOT/web/terms.html" "$T/p/"
+cp "$ROOT/web/js/"*.js "$T/p/js/"
+cp "$ROOT/web/interface.css" "$ROOT/web/icon-192.png" "$ROOT/web/privacy.html" "$ROOT/web/terms.html" "$T/p/"
+cp -R "$ROOT/web/art" "$T/p/"
 cat > "$T/p/config.js" <<CFG
 // Сборка для Twitch (server/twitch/build.sh): вход через аккаунт Twitch, сервер игры:
 window.TERRA_CONFIG = { API_URL: '$API', APK_URL: '', TWITCH: true };

@@ -189,6 +189,9 @@ if (!TOKEN || !CHAT) {
   summary('Telegram не настроен — пост не отправлен (нужны секреты TELEGRAM_BOT_TOKEN и TELEGRAM_CHANNEL).');
   process.exit(0);
 }
-await publish(post);
+const published = await publish(post);
 console.log('Опубликовано ✅');
+if (published?.chat?.username && published.message_id) {
+  console.log(`https://t.me/${published.chat.username}/${published.message_id}`);
+}
 summary(`### Опубликовано в ${CHAT} (${kind}) ✅\n\n\`\`\`\n${preview}\n\`\`\``);

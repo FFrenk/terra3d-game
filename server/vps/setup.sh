@@ -42,6 +42,22 @@ fi
 [ -x /opt/terra/bin/node ] || { echo "Node.js не установлен"; exit 1; }
 [ -x /usr/local/bin/caddy ] || { echo "Caddy не установлен"; exit 1; }
 
+# На общем VPS блок «Британики» добавляется в Caddyfile её сценарием выкладки.
+CADDYFILE=/etc/caddy/Caddyfile
+candidate="$D/Caddyfile.combined"
+cp "$D/Caddyfile" "$candidate"
+if [ -f "$CADDYFILE" ]; then
+  awk '
+    /^# britanika:begin$/ { keep=1; print "" }
+    keep { print }
+    /^# britanika:end$/ { keep=0 }
+    END { if (keep) exit 1 }
+  ' "$CADDYFILE" >> "$candidate" || { echo "Не закрыт блок Британики в Caddyfile"; exit 1; }
+fi
+if ! out="$(/usr/local/bin/caddy validate --config "$candidate" --adapter caddyfile 2>&1)"; then
+  echo "$out" | tail -20; echo "Ошибка в настройках Caddy"; exit 1
+fi
+
 say "Игра"
 rm -rf /opt/terra/app.new /opt/terra/app.old
 cp -R "$D/app" /opt/terra/app.new
@@ -51,10 +67,8 @@ if [ -d /opt/terra/app ]; then mv /opt/terra/app /opt/terra/app.old; fi
 mv /opt/terra/app.new /opt/terra/app
 rm -rf /opt/terra/app.old
 install -m 640 -o root -g terra "$D/config.json" /etc/terra/config.json
-install -m 644 -o root -g root "$D/Caddyfile" /etc/caddy/Caddyfile
-if ! out="$(/usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
-  echo "$out" | tail -20; echo "Ошибка в настройках Caddy"; exit 1
-fi
+install -m 644 -o root -g root "$candidate" "$CADDYFILE.new"
+mv -f "$CADDYFILE.new" "$CADDYFILE"
 
 cat > /etc/systemd/system/terra.service <<'UNIT'
 [Unit]
